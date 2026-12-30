@@ -1,0 +1,4487 @@
+openapi: 3.1.0
+
+info:
+  title: Agenda digital escolar — API
+  version: 1.0.0
+  description: |
+    Especificación de la API REST de la agenda digital escolar, generada a partir de
+    `Endpoints de la API.md`, que es la guía funcional (convenciones, reglas y propuestas).
+
+    - **Formato:** JSON en UTF-8, nombres en `camelCase` y en español. Los archivos se suben con `multipart/form-data`.
+    - **Fechas:** ISO 8601. El servidor trabaja con la hora de Bolivia (`America/La_Paz`).
+    - **Alumno (RN-09):** se identifica por el código del colegio, un entero largo (`int64`), que nunca cambia.
+    - **Errores:** formato *Problem Details* (RFC 9457) con un campo `codigo` estable.
+    - **Paginación:** parámetros `pagina` (desde 0), `tamanio` y `orden`.
+    - **Fases:** cada operación indica su fase en `x-fase` (`1`, `2` o `futura`) y sus casos de uso en `x-casos-de-uso`.
+    - **Propuestas:** lo marcado como *Propuesta* debe confirmarse con el colegio.
+
+    **Dónde funciona:** la API se instala en un servidor arrendado a un proveedor de hosting
+    (ver `Despliegue en servidor local.md`). `Despliegue en la nube.md` es solo una referencia de costos y riesgos.
+
+    - **Entrada:** todos los pedidos llegan por HTTPS a Nginx (con ModSecurity), que reenvía `/api/*` al
+      contenedor `agenda-api`. *Propuesta:* el dominio pasa antes por el proxy de Cloudflare.
+    - **IP del cliente:** la API toma la IP real de `X-Forwarded-For` solo si el pedido viene de Nginx
+      (y de `CF-Connecting-IP` si se usa Cloudflare). Esa IP es la que se guarda en sesiones e intentos de ingreso (RN-13).
+    - **Límite de pedidos:** Nginx limita los pedidos por IP, con un límite más estricto en `/auth/*`.
+      Si lo supera, responde `429`; la API también responde `429` con `DEMASIADOS_PEDIDOS` o `IP_BLOQUEADA`.
+    - **Archivos:** respaldos, imágenes y PDF del kardex se guardan en MinIO, en el mismo servidor.
+      Las URL firmadas apuntan a MinIO a través de Nginx y vencen a los 15 minutos.
+    - **Tareas en segundo plano:** importaciones, envío de avisos y PDF del kardex los hace el worker,
+      que recibe los eventos de la API por RabbitMQ. Por eso esas operaciones responden `202`.
+
+servers:
+  - url: https://{dominio}/api/v1
+    description: |
+      Servidor arrendado a un proveedor de hosting (producción). Nginx recibe el pedido por HTTPS,
+      con certificado de Let's Encrypt, y lo reenvía a la API. El dominio está pendiente de definir.
+    variables:
+      dominio:
+        default: api.colegio.example
+        description: Dominio del colegio que apunta al servidor arrendado (o a Cloudflare, *propuesta*)
+  - url: http://localhost:8080/api/v1
+    description: Desarrollo local, con la API levantada sin Nginx
+
+security:
+  - bearerAuth: []
+
+tags:
+  - name: Autenticación
+    description: Inicio y cierre de sesión, renovación, recuperación y activación (módulo `identidad`)
+  - name: Cuenta propia
+    description: Perfil, contraseña, sesiones y baja de la cuenta del usuario (módulo `identidad`)
+  - name: Usuarios internos
+    description: Profesores, regente, dirección y administrativos (módulo `identidad`)
+  - name: Bajas de cuenta
+    description: Atención de solicitudes de baja de tutores (módulo `identidad`, fase 2)
+  - name: Monitoreo
+    description: Reporte de sesiones y accesos, RN-13 (módulo `identidad`, fase futura)
+  - name: Configuración
+    description: Datos y parámetros del colegio y enlace externo (módulo `configuracion`)
+  - name: Gestión académica
+    description: Gestiones y periodos (módulo `academico`)
+  - name: Estructura
+    description: Niveles, cursos, paralelos y materias (módulo `academico`)
+  - name: Asignaciones y horario
+    description: Asignación docente, bloques y horario (módulo `academico`)
+  - name: Alumnos
+    description: Alumnos con el código del colegio (módulo `academico`)
+  - name: Tutores
+    description: Tutores y su vínculo con los alumnos (módulo `academico`)
+  - name: Importación
+    description: Carga de planillas Excel (módulo `academico`)
+  - name: Asistencia
+    description: Listas, faltantes, correcciones e histórico (módulo `asistencia`)
+  - name: Licencias
+    description: Licencias recibidas por la regente (módulo `asistencia`)
+  - name: Archivos
+    description: URL firmadas para ver respaldos e imágenes guardados en MinIO, en el servidor arrendado
+  - name: Tareas
+    description: Tareas no hechas (módulo `tareas`)
+  - name: Kardex
+    description: Consulta y exportación a PDF (módulo `kardex`)
+  - name: Notificaciones
+    description: Dispositivos y avisos del padre (módulo `notificaciones`)
+  - name: Observaciones
+    description: Llamadas de atención y felicitaciones (módulo `observaciones`, fase 2)
+  - name: Comunicados
+    description: Redacción, envío y lectura de comunicados (módulo `comunicados`, fase 2)
+  - name: Reuniones
+    description: Entrevistas y solicitudes de reunión (módulo `reuniones`, fase 2)
+  - name: Vista general
+    description: Indicadores de solo lectura para la dirección (fase 2)
+
+paths:
+
+  # ───────────────────────────── identidad ─────────────────────────────
+
+  /auth/login:
+    post:
+      tags: [Autenticación]
+      operationId: iniciarSesion
+      summary: Iniciar sesión
+      description: |
+        Valida usuario y contraseña, aplica el límite de dispositivos (RN-07), abre una sesión y devuelve los tokens.
+        Cada llamada, exitosa o no, se registra en `intento_ingreso` con IP, plataforma y resultado (RN-13).
+        La IP es la real del cliente, que informa Nginx en `X-Forwarded-For`.
+
+        Si la cuenta es de un tutor pendiente de activación (CU-06), responde `200` con `requiereActivacion: true`
+        y un token limitado que solo sirve para `POST /auth/activacion`, sin token de renovación.
+      x-casos-de-uso: [CU-01, CU-06]
+      x-fase: '1'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginPedido' }
+      responses:
+        '200':
+          description: Sesión abierta, o cuenta pendiente de activación
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokensRespuesta' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+          description: '`CREDENCIALES_INVALIDAS` (mismo mensaje si el usuario no existe) o `CREDENCIAL_INICIAL_VENCIDA`'
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+          description: '`CUENTA_INACTIVA`: cuenta desactivada o dada de baja. Solo si la contraseña es correcta'
+        '409':
+          description: '`LIMITE_DISPOSITIVOS`: se alcanzó el máximo de sesiones abiertas. Solo si la contraseña es correcta'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemaLimiteDispositivos' }
+        '429':
+          $ref: '#/components/responses/DemasiadosPedidos'
+          description: '`IP_BLOQUEADA` (*propuesta:* 10 intentos fallidos en 5 minutos)'
+
+  /auth/renovar:
+    post:
+      tags: [Autenticación]
+      operationId: renovarToken
+      summary: Renovar el token de acceso
+      description: |
+        Entrega un token de acceso y un token de renovación nuevos; el anterior deja de servir.
+        Actualiza `ultimo_uso_en` e `ip_ultima` de la sesión (RN-13).
+        *Propuesta:* si llega un token de renovación ya usado, se cierra la sesión entera.
+      x-casos-de-uso: [CU-01]
+      x-fase: '1'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RenovarPedido' }
+      responses:
+        '200':
+          description: Tokens nuevos
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokensRespuesta' }
+        '401':
+          $ref: '#/components/responses/NoAutenticado'
+          description: '`SESION_CERRADA` o `NO_AUTENTICADO`'
+
+  /auth/logout:
+    post:
+      tags: [Autenticación]
+      operationId: cerrarSesion
+      summary: Cerrar la sesión actual
+      description: Cierra la sesión del token y libera su lugar en el límite de dispositivos. En padres, da de baja el dispositivo push de esa sesión (*propuesta*).
+      x-casos-de-uso: [CU-02]
+      x-fase: '1'
+      responses:
+        '204': { description: Sesión cerrada }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+
+  /auth/recuperacion:
+    post:
+      tags: [Autenticación]
+      operationId: solicitarRecuperacion
+      summary: Solicitar la recuperación de contraseña
+      description: Envía al correo un enlace de un solo uso, válido 30 minutos. Responde `202` exista o no el correo.
+      x-casos-de-uso: [CU-03]
+      x-fase: '1'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [correo]
+              properties:
+                correo: { type: string, format: email, maxLength: 150 }
+      responses:
+        '202': { description: Pedido recibido }
+        '429': { $ref: '#/components/responses/DemasiadosPedidos' }
+
+  /auth/recuperacion/confirmar:
+    post:
+      tags: [Autenticación]
+      operationId: confirmarRecuperacion
+      summary: Definir la contraseña nueva con el enlace
+      description: '*Propuesta:* cierra todas las sesiones abiertas del usuario.'
+      x-casos-de-uso: [CU-03]
+      x-fase: '1'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, claveNueva]
+              properties:
+                token: { type: string }
+                claveNueva: { type: string, format: password }
+      responses:
+        '204': { description: Contraseña cambiada }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`TOKEN_INVALIDO_O_VENCIDO`'
+
+  /auth/activacion:
+    post:
+      tags: [Autenticación]
+      operationId: activarCuenta
+      summary: Activar la cuenta de tutor
+      description: |
+        Se llama con el token limitado del login. El tutor confirma sus datos y define su contraseña;
+        la cuenta pasa a `ACTIVO` y se abre la sesión aplicando el límite de dispositivos.
+      x-casos-de-uso: [CU-06]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ActivacionPedido' }
+      responses:
+        '200':
+          description: Cuenta activada y sesión abierta
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokensRespuesta' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`CUENTA_YA_ACTIVA`, `CORREO_EN_USO` o `LIMITE_DISPOSITIVOS`'
+
+  /mi/perfil:
+    get:
+      tags: [Cuenta propia]
+      operationId: obtenerPerfil
+      summary: Datos del usuario de la sesión
+      x-casos-de-uso: [CU-01]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Perfil
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Perfil' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+
+  /mi/clave:
+    put:
+      tags: [Cuenta propia]
+      operationId: cambiarClave
+      summary: Cambiar la contraseña
+      description: '*Propuesta:* cierra las demás sesiones del usuario y conserva la actual.'
+      x-casos-de-uso: [CU-04]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [claveActual, claveNueva]
+              properties:
+                claveActual: { type: string, format: password }
+                claveNueva: { type: string, format: password }
+      responses:
+        '204': { description: Contraseña cambiada }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`CLAVE_ACTUAL_INCORRECTA` o `CLAVE_REPETIDA`'
+
+  /mi/sesiones:
+    get:
+      tags: [Cuenta propia]
+      operationId: listarMisSesiones
+      summary: Sesiones abiertas del usuario
+      description: No muestra la IP; la IP solo aparece en el reporte de CU-44.
+      x-casos-de-uso: [CU-02]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Sesiones abiertas
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SesionPropia' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+
+  /mi/sesiones/{id}:
+    delete:
+      tags: [Cuenta propia]
+      operationId: cerrarMiSesion
+      summary: Cerrar una sesión propia de otro dispositivo
+      x-casos-de-uso: [CU-02]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Sesión cerrada con motivo `CERRADA_DESDE_OTRO` }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /usuarios:
+    get:
+      tags: [Usuarios internos]
+      operationId: listarUsuarios
+      summary: Lista paginada de usuarios internos
+      x-casos-de-uso: [CU-05]
+      x-fase: '1'
+      parameters:
+        - { name: buscar, in: query, description: 'Nombre, usuario o correo', schema: { type: string } }
+        - { name: rol, in: query, schema: { $ref: '#/components/schemas/Rol' } }
+        - { name: activo, in: query, schema: { type: boolean } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+        - $ref: '#/components/parameters/Orden'
+      responses:
+        '200':
+          description: Página de usuarios
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaUsuarios' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+    post:
+      tags: [Usuarios internos]
+      operationId: crearUsuario
+      summary: Crear un usuario interno
+      description: Envía al correo un enlace para definir la contraseña (`DEFINIR_CLAVE`). No admite el rol `PADRE`.
+      x-casos-de-uso: [CU-05]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UsuarioPedido' }
+      responses:
+        '201':
+          description: Usuario creado
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Usuario' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`USUARIO_DUPLICADO`'
+
+  /usuarios/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Usuarios internos]
+      operationId: obtenerUsuario
+      summary: Detalle de un usuario interno
+      x-casos-de-uso: [CU-05]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Usuario
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Usuario' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+    put:
+      tags: [Usuarios internos]
+      operationId: editarUsuario
+      summary: Editar nombre, correo y roles
+      description: '*Propuesta:* quitar un rol cierra las sesiones abiertas del usuario.'
+      x-casos-de-uso: [CU-05]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UsuarioPedido' }
+      responses:
+        '200':
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Usuario' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`USUARIO_DUPLICADO`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`ULTIMO_ADMINISTRATIVO`'
+
+  /usuarios/{id}/desactivar:
+    post:
+      tags: [Usuarios internos]
+      operationId: desactivarUsuario
+      summary: Desactivar un usuario
+      description: Marca la cuenta como inactiva y cierra todas sus sesiones. No borra nada.
+      x-casos-de-uso: [CU-05]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Usuario desactivado }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`PROFESOR_CON_ASIGNACIONES` (*propuesta*)'
+
+  /usuarios/{id}/activar:
+    post:
+      tags: [Usuarios internos]
+      operationId: activarUsuario
+      summary: Reactivar un usuario
+      x-casos-de-uso: [CU-05]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Usuario reactivado }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /usuarios/{id}/restablecer-clave:
+    post:
+      tags: [Usuarios internos]
+      operationId: restablecerClave
+      summary: Enviar un enlace para definir una contraseña nueva
+      x-casos-de-uso: [CU-05]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '202': { description: Enlace enviado al correo }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /mi/solicitud-baja:
+    post:
+      tags: [Cuenta propia]
+      operationId: solicitarBaja
+      summary: Solicitar la baja de la cuenta
+      description: Crea una solicitud `PENDIENTE` (RN-01). La cuenta sigue activa hasta que un administrativo la apruebe.
+      x-casos-de-uso: [CU-40]
+      x-fase: '2'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clave]
+              properties:
+                motivo: { type: [string, 'null'], maxLength: 300 }
+                clave: { type: string, format: password }
+      responses:
+        '201':
+          description: Solicitud creada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SolicitudBaja' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`SOLICITUD_PENDIENTE_EXISTE`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`CLAVE_ACTUAL_INCORRECTA`'
+    get:
+      tags: [Cuenta propia]
+      operationId: obtenerMiSolicitudBaja
+      summary: Solicitud de baja más reciente
+      x-casos-de-uso: [CU-40]
+      x-fase: '2'
+      responses:
+        '200':
+          description: Solicitud
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SolicitudBaja' }
+        '204': { description: Nunca pidió la baja }
+
+  /mi/solicitud-baja/cancelar:
+    post:
+      tags: [Cuenta propia]
+      operationId: cancelarSolicitudBaja
+      summary: Cancelar la solicitud de baja pendiente
+      x-casos-de-uso: [CU-40]
+      x-fase: '2'
+      responses:
+        '204': { description: Solicitud cancelada }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`SOLICITUD_NO_PENDIENTE`'
+
+  /solicitudes-baja:
+    get:
+      tags: [Bajas de cuenta]
+      operationId: listarSolicitudesBaja
+      summary: Lista paginada de solicitudes de baja
+      x-casos-de-uso: [CU-41]
+      x-fase: '2'
+      parameters:
+        - { name: estado, in: query, schema: { $ref: '#/components/schemas/EstadoSolicitudBaja', default: PENDIENTE } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de solicitudes
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaSolicitudesBaja' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /solicitudes-baja/{id}:
+    get:
+      tags: [Bajas de cuenta]
+      operationId: obtenerSolicitudBaja
+      summary: Detalle de una solicitud, con los hijos del tutor
+      description: Por cada hijo indica cuántos otros tutores activos tiene, para advertir si quedaría sin tutores.
+      x-casos-de-uso: [CU-41]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Solicitud
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SolicitudBajaDetalle' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /solicitudes-baja/{id}/aprobar:
+    post:
+      tags: [Bajas de cuenta]
+      operationId: aprobarSolicitudBaja
+      summary: Aprobar la baja
+      description: Desactiva la cuenta, cierra sus sesiones (`BAJA_CUENTA`) y publica `CuentaDadaDeBaja`, en la misma transacción.
+      x-casos-de-uso: [CU-41]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                confirmarHijosSinTutor:
+                  type: boolean
+                  description: Obligatorio en `true` si algún hijo queda sin tutores activos
+      responses:
+        '204': { description: Baja aprobada }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`SOLICITUD_NO_PENDIENTE`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`HIJOS_SIN_TUTOR`'
+
+  /solicitudes-baja/{id}/rechazar:
+    post:
+      tags: [Bajas de cuenta]
+      operationId: rechazarSolicitudBaja
+      summary: Rechazar la baja con motivo
+      x-casos-de-uso: [CU-41]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MotivoPedido' }
+      responses:
+        '204': { description: Solicitud rechazada }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`SOLICITUD_NO_PENDIENTE`'
+
+  /monitoreo/resumen:
+    get:
+      tags: [Monitoreo]
+      operationId: resumenMonitoreo
+      summary: Resumen de conectados, sesiones, intentos e IP sospechosas
+      description: Rol *propuesto:* `ADMINISTRATIVO`. Cada consulta queda en `auditoria`.
+      x-casos-de-uso: [CU-44]
+      x-fase: futura
+      parameters:
+        - { name: ventanaMinutos, in: query, description: 'Ventana de "conectados ahora" (*propuesta:* 15)', schema: { type: integer, minimum: 1, default: 15 } }
+        - { name: horasIntentos, in: query, schema: { type: integer, minimum: 1, default: 24 } }
+      responses:
+        '200':
+          description: Resumen
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MonitoreoResumen' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /monitoreo/sesiones:
+    get:
+      tags: [Monitoreo]
+      operationId: listarSesionesMonitoreo
+      summary: Detalle paginado de sesiones
+      x-casos-de-uso: [CU-44]
+      x-fase: futura
+      parameters:
+        - $ref: '#/components/parameters/Desde'
+        - $ref: '#/components/parameters/Hasta'
+        - { name: rol, in: query, schema: { $ref: '#/components/schemas/Rol' } }
+        - { name: plataforma, in: query, schema: { $ref: '#/components/schemas/PlataformaSesion' } }
+        - { name: ip, in: query, schema: { type: string } }
+        - { name: usuarioId, in: query, schema: { type: string, format: uuid } }
+        - { name: soloAbiertas, in: query, schema: { type: boolean } }
+        - { name: soloConectadas, in: query, schema: { type: boolean } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de sesiones
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaSesionesMonitoreo' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /monitoreo/intentos:
+    get:
+      tags: [Monitoreo]
+      operationId: listarIntentosIngreso
+      summary: Detalle paginado de intentos de ingreso
+      x-casos-de-uso: [CU-44]
+      x-fase: futura
+      parameters:
+        - $ref: '#/components/parameters/Desde'
+        - $ref: '#/components/parameters/Hasta'
+        - { name: resultado, in: query, schema: { $ref: '#/components/schemas/ResultadoIntento' } }
+        - { name: ip, in: query, schema: { type: string } }
+        - { name: usuarioIngresado, in: query, schema: { type: string } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de intentos
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaIntentosIngreso' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /monitoreo/sesiones/{id}/cerrar:
+    post:
+      tags: [Monitoreo]
+      operationId: cerrarSesionSospechosa
+      summary: Cerrar una sesión sospechosa (*propuesta*)
+      x-casos-de-uso: [CU-44]
+      x-fase: futura
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MotivoPedido' }
+      responses:
+        '204': { description: Sesión cerrada }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /monitoreo/exportar:
+    get:
+      tags: [Monitoreo]
+      operationId: exportarMonitoreo
+      summary: Exportar sesiones o intentos a CSV (*propuesta*)
+      description: '*Propuesta:* como máximo 31 días por exportación.'
+      x-casos-de-uso: [CU-44]
+      x-fase: futura
+      parameters:
+        - { name: tipo, in: query, required: true, schema: { type: string, enum: [SESIONES, INTENTOS] } }
+        - $ref: '#/components/parameters/Desde'
+        - $ref: '#/components/parameters/Hasta'
+      responses:
+        '200':
+          description: Archivo CSV
+          content:
+            text/csv:
+              schema: { type: string }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`RANGO_DEMASIADO_AMPLIO`'
+
+  # ─────────────────────────── configuracion ───────────────────────────
+
+  /colegio:
+    get:
+      tags: [Configuración]
+      operationId: obtenerColegio
+      summary: Datos del colegio
+      description: Los administrativos reciben además `horaLimiteLicencia` y `maxSesionesPorUsuario`.
+      x-casos-de-uso: [CU-15]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Datos del colegio
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Colegio' }
+    put:
+      tags: [Configuración]
+      operationId: guardarColegio
+      summary: Guardar datos y parámetros del colegio
+      description: Los parámetros se leen con caché corta; el cambio puede tardar unos minutos en aplicarse.
+      x-casos-de-uso: [CU-15]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ColegioPedido' }
+      responses:
+        '200':
+          description: Datos guardados
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Colegio' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /colegio/logo:
+    put:
+      tags: [Configuración]
+      operationId: subirLogo
+      summary: Subir el logo del colegio
+      x-casos-de-uso: [CU-15]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archivo]
+              properties:
+                archivo:
+                  type: string
+                  format: binary
+                  description: PNG, JPG o SVG de hasta 300 KB
+      responses:
+        '200':
+          description: Logo guardado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UrlFirmada' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '413': { $ref: '#/components/responses/ArchivoDemasiadoGrande' }
+        '415': { $ref: '#/components/responses/TipoArchivoNoPermitido' }
+
+  /enlace-externo:
+    get:
+      tags: [Configuración]
+      operationId: obtenerEnlaceExterno
+      summary: Enlace externo activo
+      x-casos-de-uso: [CU-17]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Enlace
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnlaceExterno' }
+        '204': { description: No hay un enlace activo }
+    put:
+      tags: [Configuración]
+      operationId: guardarEnlaceExterno
+      summary: Crear o reemplazar el enlace activo
+      x-casos-de-uso: [CU-16]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnlaceExterno' }
+      responses:
+        '200':
+          description: Enlace guardado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnlaceExterno' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+    delete:
+      tags: [Configuración]
+      operationId: desactivarEnlaceExterno
+      summary: Desactivar el enlace
+      x-casos-de-uso: [CU-16]
+      x-fase: '1'
+      responses:
+        '204': { description: Enlace inactivo }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  # ──────────────────────────── academico ─────────────────────────────
+
+  /gestiones:
+    get:
+      tags: [Gestión académica]
+      operationId: listarGestiones
+      summary: Gestiones, la vigente primero
+      x-casos-de-uso: [CU-07]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Gestiones
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Gestion' }
+    post:
+      tags: [Gestión académica]
+      operationId: crearGestion
+      summary: Crear una gestión en `BORRADOR`
+      x-casos-de-uso: [CU-07]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GestionPedido' }
+      responses:
+        '201':
+          description: Gestión creada
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Gestion' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`GESTION_DUPLICADA`'
+
+  /gestiones/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Gestión académica]
+      operationId: obtenerGestion
+      summary: Gestión con sus periodos
+      x-casos-de-uso: [CU-07]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Gestión
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Gestion' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+    put:
+      tags: [Gestión académica]
+      operationId: editarGestion
+      summary: Editar las fechas de la gestión
+      x-casos-de-uso: [CU-07]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GestionPedido' }
+      responses:
+        '200':
+          description: Gestión actualizada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Gestion' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`PERIODOS_FUERA_DE_GESTION`'
+
+  /gestiones/{id}/periodos:
+    put:
+      tags: [Gestión académica]
+      operationId: guardarPeriodos
+      summary: Reemplazar los periodos de la gestión
+      x-casos-de-uso: [CU-07]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              items: { $ref: '#/components/schemas/PeriodoPedido' }
+      responses:
+        '200':
+          description: Gestión con los periodos guardados
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Gestion' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`PERIODOS_SUPERPUESTOS` o `PERIODOS_FUERA_DE_GESTION`'
+
+  /gestiones/{id}/activar:
+    post:
+      tags: [Gestión académica]
+      operationId: activarGestion
+      summary: Pasar la gestión a `VIGENTE`
+      x-casos-de-uso: [CU-07]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Gestión vigente }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`GESTION_VIGENTE_EXISTE`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`SIN_PERIODOS`'
+
+  /gestiones/{id}/cerrar:
+    post:
+      tags: [Gestión académica]
+      operationId: cerrarGestion
+      summary: Pasar la gestión a `CERRADA`
+      x-casos-de-uso: [CU-07]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Gestión cerrada }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /niveles:
+    get:
+      tags: [Estructura]
+      operationId: listarNiveles
+      summary: Árbol de niveles y cursos
+      description: Con `gestionId` incluye los paralelos de esa gestión.
+      x-casos-de-uso: [CU-08]
+      x-fase: '1'
+      parameters:
+        - { name: gestionId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Niveles
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Nivel' }
+    post:
+      tags: [Estructura]
+      operationId: crearNivel
+      summary: Crear un nivel
+      x-casos-de-uso: [CU-08]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NombreOrdenPedido' }
+      responses:
+        '201':
+          description: Nivel creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Nivel' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`NOMBRE_DUPLICADO`'
+
+  /niveles/{id}:
+    put:
+      tags: [Estructura]
+      operationId: editarNivel
+      summary: Editar un nivel
+      x-casos-de-uso: [CU-08]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NombreOrdenPedido' }
+      responses:
+        '200':
+          description: Nivel actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Nivel' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`NOMBRE_DUPLICADO`'
+
+  /niveles/{id}/cursos:
+    post:
+      tags: [Estructura]
+      operationId: crearCurso
+      summary: Crear un curso en el nivel
+      x-casos-de-uso: [CU-08]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NombreOrdenPedido' }
+      responses:
+        '201':
+          description: Curso creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Curso' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`NOMBRE_DUPLICADO`'
+
+  /cursos/{id}:
+    put:
+      tags: [Estructura]
+      operationId: editarCurso
+      summary: Editar un curso
+      x-casos-de-uso: [CU-08]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/NombreOrdenPedido' }
+      responses:
+        '200':
+          description: Curso actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Curso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`NOMBRE_DUPLICADO`'
+
+  /cursos/{id}/paralelos:
+    post:
+      tags: [Estructura]
+      operationId: crearParalelo
+      summary: Crear un paralelo en el curso
+      x-casos-de-uso: [CU-08]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ParaleloPedido' }
+      responses:
+        '201':
+          description: Paralelo creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Paralelo' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`NOMBRE_DUPLICADO`'
+
+  /paralelos:
+    get:
+      tags: [Estructura]
+      operationId: listarParalelos
+      summary: Paralelos con su cantidad de alumnos
+      x-casos-de-uso: [CU-08]
+      x-fase: '1'
+      parameters:
+        - { name: gestionId, in: query, description: Por defecto la vigente, schema: { type: string, format: uuid } }
+        - { name: nivelId, in: query, schema: { type: string, format: uuid } }
+        - { name: cursoId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Paralelos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Paralelo' }
+
+  /paralelos/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Estructura]
+      operationId: editarParalelo
+      summary: Editar un paralelo
+      x-casos-de-uso: [CU-08]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ParaleloPedido' }
+      responses:
+        '200':
+          description: Paralelo actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Paralelo' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`NOMBRE_DUPLICADO`'
+    delete:
+      tags: [Estructura]
+      operationId: eliminarParalelo
+      summary: Eliminar un paralelo sin alumnos
+      x-casos-de-uso: [CU-08]
+      x-fase: '1'
+      responses:
+        '204': { description: Paralelo eliminado }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`PARALELO_CON_ALUMNOS`'
+
+  /paralelos/{id}/alumnos:
+    get:
+      tags: [Estructura]
+      operationId: listarAlumnosDelParalelo
+      summary: Alumnos con matrícula abierta en el paralelo
+      description: El profesor solo puede consultar sus paralelos.
+      x-casos-de-uso: [CU-19, CU-22, CU-39, CU-42]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Alumnos ordenados por apellido
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AlumnoResumen' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /materias:
+    get:
+      tags: [Estructura]
+      operationId: listarMaterias
+      summary: Materias
+      x-casos-de-uso: [CU-09]
+      x-fase: '1'
+      parameters:
+        - { name: nivelId, in: query, schema: { type: string, format: uuid } }
+        - { name: activa, in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: Materias
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Materia' }
+    post:
+      tags: [Estructura]
+      operationId: crearMateria
+      summary: Crear una materia
+      x-casos-de-uso: [CU-09]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MateriaPedido' }
+      responses:
+        '201':
+          description: Materia creada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Materia' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`NOMBRE_DUPLICADO`'
+
+  /materias/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Estructura]
+      operationId: editarMateria
+      summary: Editar una materia
+      x-casos-de-uso: [CU-09]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MateriaPedido' }
+      responses:
+        '200':
+          description: Materia actualizada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Materia' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`NOMBRE_DUPLICADO`'
+    delete:
+      tags: [Estructura]
+      operationId: eliminarMateria
+      summary: Eliminar o desactivar una materia
+      description: Si no tiene registros se elimina (`204`); si tiene, queda inactiva (`200`).
+      x-casos-de-uso: [CU-09]
+      x-fase: '1'
+      responses:
+        '200':
+          description: La materia tiene registros y quedó inactiva
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Materia' }
+        '204': { description: Materia eliminada }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /asignaciones:
+    get:
+      tags: [Asignaciones y horario]
+      operationId: listarAsignaciones
+      summary: Asignaciones docentes
+      x-casos-de-uso: [CU-10]
+      x-fase: '1'
+      parameters:
+        - { name: paraleloId, in: query, schema: { type: string, format: uuid } }
+        - { name: profesorId, in: query, schema: { type: string, format: uuid } }
+        - { name: materiaId, in: query, schema: { type: string, format: uuid } }
+        - { name: vigentes, in: query, schema: { type: boolean, default: true } }
+      responses:
+        '200':
+          description: Asignaciones
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Asignacion' }
+    post:
+      tags: [Asignaciones y horario]
+      operationId: crearAsignacion
+      summary: Asignar un profesor a un paralelo y materia
+      description: Si había otro vigente, cierra su asignación con `fechaHasta = fechaDesde - 1` en la misma transacción.
+      x-casos-de-uso: [CU-10]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AsignacionPedido' }
+      responses:
+        '201':
+          description: Asignación creada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Asignacion' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`CHOQUE_HORARIO`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`NO_ES_PROFESOR`'
+
+  /asignaciones/{id}/cerrar:
+    post:
+      tags: [Asignaciones y horario]
+      operationId: cerrarAsignacion
+      summary: Cerrar una asignación sin reemplazo
+      x-casos-de-uso: [CU-10]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fechaHasta]
+              properties:
+                fechaHasta: { type: string, format: date }
+      responses:
+        '204': { description: Asignación cerrada }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /mi/asignaciones:
+    get:
+      tags: [Asignaciones y horario]
+      operationId: listarMisAsignaciones
+      summary: Paralelos y materias vigentes del profesor
+      x-casos-de-uso: [CU-18, CU-22, CU-42]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Asignaciones vigentes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Asignacion' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /bloques-horario:
+    get:
+      tags: [Asignaciones y horario]
+      operationId: listarBloques
+      summary: Bloques del horario
+      x-casos-de-uso: [CU-11]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Bloques
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/BloqueHorario' }
+    put:
+      tags: [Asignaciones y horario]
+      operationId: guardarBloques
+      summary: Reemplazar la lista de bloques
+      x-casos-de-uso: [CU-11]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              items: { $ref: '#/components/schemas/BloqueHorario' }
+      responses:
+        '200':
+          description: Bloques guardados
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/BloqueHorario' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`BLOQUE_EN_USO`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`BLOQUES_SUPERPUESTOS`'
+
+  /paralelos/{id}/horario:
+    get:
+      tags: [Asignaciones y horario]
+      operationId: obtenerHorario
+      summary: Horario del paralelo
+      description: Cada celda trae la materia y el profesor de la asignación vigente.
+      x-casos-de-uso: [CU-11]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Celdas del horario
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CeldaHorario' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /paralelos/{id}/horario/{dia}/{bloqueId}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - name: dia
+        in: path
+        required: true
+        description: 1 lunes a 5 viernes
+        schema: { type: integer, minimum: 1, maximum: 5 }
+      - { name: bloqueId, in: path, required: true, schema: { type: string, format: uuid } }
+    put:
+      tags: [Asignaciones y horario]
+      operationId: asignarCeldaHorario
+      summary: Asignar una materia a la celda
+      x-casos-de-uso: [CU-11]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [materiaId]
+              properties:
+                materiaId: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Celda guardada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CeldaHorario' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`CHOQUE_HORARIO`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`MATERIA_SIN_PROFESOR` (*propuesta:* se permite con advertencia)'
+    delete:
+      tags: [Asignaciones y horario]
+      operationId: vaciarCeldaHorario
+      summary: Vaciar la celda
+      x-casos-de-uso: [CU-11]
+      x-fase: '1'
+      responses:
+        '204': { description: Celda vacía }
+
+  /alumnos:
+    get:
+      tags: [Alumnos]
+      operationId: listarAlumnos
+      summary: Lista paginada de alumnos
+      x-casos-de-uso: [CU-12, CU-24]
+      x-fase: '1'
+      parameters:
+        - { name: buscar, in: query, description: Apellidos o nombres, schema: { type: string } }
+        - { name: codigo, in: query, description: Igualdad exacta, schema: { type: integer, format: int64 } }
+        - { name: paraleloId, in: query, schema: { type: string, format: uuid } }
+        - { name: estado, in: query, schema: { type: string, enum: [ACTIVO, BAJA] } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+        - $ref: '#/components/parameters/Orden'
+      responses:
+        '200':
+          description: Página de alumnos
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaAlumnos' }
+    post:
+      tags: [Alumnos]
+      operationId: crearAlumno
+      summary: Alta de un alumno con el código del colegio
+      description: Crea también la matrícula inicial y publica `AlumnoActualizado`.
+      x-casos-de-uso: [CU-12]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlumnoPedido' }
+      responses:
+        '201':
+          description: Alumno creado
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alumno' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`CODIGO_ALUMNO_DUPLICADO`'
+
+  /alumnos/{codigo}:
+    parameters:
+      - $ref: '#/components/parameters/CodigoAlumno'
+    get:
+      tags: [Alumnos]
+      operationId: obtenerAlumno
+      summary: Alumno con su matrícula actual e historial de cursos
+      x-casos-de-uso: [CU-12]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Alumno
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alumno' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+    put:
+      tags: [Alumnos]
+      operationId: editarAlumno
+      summary: Editar los datos del alumno
+      description: El código no se puede cambiar (RN-09).
+      x-casos-de-uso: [CU-12]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AlumnoEdicion' }
+      responses:
+        '200':
+          description: Alumno actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alumno' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`CODIGO_NO_EDITABLE`'
+
+  /alumnos/{codigo}/cambio-curso:
+    post:
+      tags: [Alumnos]
+      operationId: cambiarCurso
+      summary: Cambiar de paralelo desde una fecha
+      x-casos-de-uso: [CU-12]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/CodigoAlumno'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CambioCursoPedido' }
+      responses:
+        '200':
+          description: Alumno con la matrícula nueva
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Alumno' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`MISMO_PARALELO`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`FECHA_ANTERIOR_A_MATRICULA`'
+
+  /alumnos/{codigo}/baja:
+    post:
+      tags: [Alumnos]
+      operationId: darDeBajaAlumno
+      summary: Dar de baja al alumno
+      description: Cierra la matrícula y marca al alumno `BAJA`; no borra nada.
+      x-casos-de-uso: [CU-12]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/CodigoAlumno'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fecha, motivo]
+              properties:
+                fecha: { type: string, format: date }
+                motivo: { type: string, maxLength: 200 }
+      responses:
+        '204': { description: Alumno dado de baja }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /alumnos/{codigo}/tutores:
+    get:
+      tags: [Alumnos]
+      operationId: listarTutoresDelAlumno
+      summary: Tutores vinculados al alumno
+      x-casos-de-uso: [CU-13]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/CodigoAlumno'
+      responses:
+        '200':
+          description: Tutores
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Tutor' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /tutores:
+    get:
+      tags: [Tutores]
+      operationId: listarTutores
+      summary: Tabla paginada de tutores (RN-06)
+      x-casos-de-uso: [CU-13]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+        - { name: buscar, in: query, description: 'Documento, nombres o apellidos', schema: { type: string } }
+        - { name: codigoAlumno, in: query, schema: { type: integer, format: int64 } }
+        - { name: estadoCuenta, in: query, schema: { $ref: '#/components/schemas/EstadoCuentaTutor' } }
+        - { name: orden, in: query, schema: { type: string, default: 'apellidos,asc' } }
+      responses:
+        '200':
+          description: Página de tutores
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaTutores' }
+    post:
+      tags: [Tutores]
+      operationId: crearTutor
+      summary: Crear un tutor y vincularlo a sus hijos
+      description: |
+        Crea la cuenta `PENDIENTE_ACTIVACION` y publica `TutorVinculado` por cada hijo.
+        La credencial inicial se devuelve una sola vez.
+      x-casos-de-uso: [CU-13]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TutorPedido' }
+      responses:
+        '201':
+          description: Tutor creado
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TutorCreado' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`TUTOR_DUPLICADO`, con el `id` del tutor existente'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`CODIGO_ALUMNO_INEXISTENTE`'
+
+  /tutores/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Tutores]
+      operationId: obtenerTutor
+      summary: Detalle del tutor
+      x-casos-de-uso: [CU-13]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Tutor
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tutor' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+    put:
+      tags: [Tutores]
+      operationId: editarTutor
+      summary: Editar nombres, correo y celular
+      description: El documento de identidad no se edita.
+      x-casos-de-uso: [CU-13]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TutorEdicion' }
+      responses:
+        '200':
+          description: Tutor actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tutor' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /tutores/{id}/alumnos/{codigo}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - $ref: '#/components/parameters/CodigoAlumno'
+    put:
+      tags: [Tutores]
+      operationId: vincularTutorAlumno
+      summary: Crear o actualizar el vínculo con un alumno (RN-08)
+      x-casos-de-uso: [CU-13]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [parentesco]
+              properties:
+                parentesco: { $ref: '#/components/schemas/Parentesco' }
+      responses:
+        '200': { description: Parentesco actualizado }
+        '201': { description: Vínculo creado; publica `TutorVinculado` }
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+          description: '`CODIGO_ALUMNO_INEXISTENTE`'
+    delete:
+      tags: [Tutores]
+      operationId: desvincularTutorAlumno
+      summary: Quitar el vínculo
+      x-casos-de-uso: [CU-13]
+      x-fase: '1'
+      responses:
+        '204': { description: Vínculo eliminado }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /mi/hijos:
+    get:
+      tags: [Tutores]
+      operationId: listarMisHijos
+      summary: Hijos vinculados al tutor
+      x-casos-de-uso: [CU-06, CU-29]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Hijos
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Hijo' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /importaciones/plantillas/{tipo}:
+    get:
+      tags: [Importación]
+      operationId: descargarPlantilla
+      summary: Descargar la plantilla vacía
+      x-casos-de-uso: [CU-14]
+      x-fase: '1'
+      parameters:
+        - { name: tipo, in: path, required: true, schema: { $ref: '#/components/schemas/TipoImportacion' } }
+      responses:
+        '200':
+          description: Plantilla Excel
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+
+  /importaciones:
+    get:
+      tags: [Importación]
+      operationId: listarImportaciones
+      summary: Historial paginado de importaciones
+      x-casos-de-uso: [CU-14]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de importaciones
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaImportaciones' }
+    post:
+      tags: [Importación]
+      operationId: iniciarImportacion
+      summary: Subir una planilla para procesar en el worker
+      description: La planilla de tutores lleva una fila por hijo, con el código del estudiante y el parentesco.
+      x-casos-de-uso: [CU-14]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [tipo, archivo]
+              properties:
+                tipo: { $ref: '#/components/schemas/TipoImportacion' }
+                archivo: { type: string, format: binary, description: Archivo .xlsx }
+      responses:
+        '202':
+          description: Importación encolada
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrabajoAceptado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`IMPORTACION_EN_CURSO` (*propuesta*)'
+        '415': { $ref: '#/components/responses/TipoArchivoNoPermitido' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`FORMATO_INVALIDO`'
+
+  /importaciones/{id}:
+    get:
+      tags: [Importación]
+      operationId: obtenerImportacion
+      summary: Estado y resumen de la importación
+      x-casos-de-uso: [CU-14]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Importación
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Importacion' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /importaciones/{id}/errores:
+    get:
+      tags: [Importación]
+      operationId: listarErroresImportacion
+      summary: Filas con error
+      x-casos-de-uso: [CU-14]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de errores
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaErroresImportacion' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  # ──────────────────────────── asistencia ────────────────────────────
+
+  /asistencia/mis-listas:
+    get:
+      tags: [Asistencia]
+      operationId: listarMisListas
+      summary: Bloques del día del profesor, pendientes o tomados
+      x-casos-de-uso: [CU-18]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Fecha'
+      responses:
+        '200':
+          description: Listas del día
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ListaDelDia' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /asistencia/precarga:
+    get:
+      tags: [Asistencia]
+      operationId: precargarLista
+      summary: Alumnos para pasar lista
+      description: |
+        Todos en `P` y en `L` los que tienen licencia ese día.
+        Para `MATERIA` se envía `horarioClaseId`; para `CONTROL_REGENCIA`, `paraleloId`.
+      x-casos-de-uso: [CU-19, CU-39]
+      x-fase: '1'
+      parameters:
+        - { name: tipo, in: query, required: true, schema: { $ref: '#/components/schemas/TipoLista' } }
+        - { name: horarioClaseId, in: query, schema: { type: string, format: uuid } }
+        - { name: paraleloId, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Fecha'
+      responses:
+        '200':
+          description: Precarga
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Precarga' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409':
+          description: '`LISTA_YA_TOMADA`, con el `listaId` para abrirla y corregir'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemaListaYaTomada' }
+
+  /asistencia/listas:
+    post:
+      tags: [Asistencia]
+      operationId: registrarLista
+      summary: Registrar una lista de asistencia
+      description: |
+        El profesor registra listas `MATERIA` (RN-02) y la regente listas `CONTROL_REGENCIA` (RN-03).
+        Publica `FaltaRegistrada`, `AtrasoRegistrado` o `FaltanteRegistrado` en la misma transacción.
+        En una lista `MATERIA`, corrige solos los faltantes del día de los alumnos marcados `P` o `A`
+        y publica `AsistenciaCorregida` (CU-39, 3b).
+
+        El `id` lo genera la app: si se reenvía una lista con el mismo `id` y el mismo contenido,
+        responde `200` con la lista guardada.
+      x-casos-de-uso: [CU-19, CU-39]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ListaPedido' }
+      responses:
+        '200':
+          description: La lista ya estaba guardada (reenvío)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListaGuardada' }
+        '201':
+          description: Lista registrada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListaGuardada' }
+        '400': { $ref: '#/components/responses/Validacion' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409':
+          description: '`LISTA_YA_TOMADA`: otra persona ya tomó la lista de ese bloque'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/ProblemaListaYaTomada' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`ALUMNOS_NO_COINCIDEN`, `FECHA_FUTURA` o `MARCA_NO_PERMITIDA`'
+
+  /asistencia/listas/{id}:
+    get:
+      tags: [Asistencia]
+      operationId: obtenerLista
+      summary: Lista tomada con sus registros
+      x-casos-de-uso: [CU-19, CU-20, CU-39]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Lista
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ListaAsistencia' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /asistencia/registros/{id}/correcciones:
+    post:
+      tags: [Asistencia]
+      operationId: corregirRegistro
+      summary: Corregir un registro de asistencia
+      description: |
+        Cambia la marca vigente sin borrar la original y publica `AsistenciaCorregida`.
+        Con una licencia recibida por otro medio (RN-05), el profesor cambia `F` a `L` e indica `medioLicencia`.
+      x-casos-de-uso: [CU-20]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [datos]
+              properties:
+                datos: { $ref: '#/components/schemas/CorreccionPedido' }
+                respaldo:
+                  type: string
+                  format: binary
+                  description: Foto o captura (JPG, PNG o PDF)
+            encoding:
+              datos: { contentType: application/json }
+      responses:
+        '201':
+          description: Corrección registrada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Correccion' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '413': { $ref: '#/components/responses/ArchivoDemasiadoGrande' }
+        '415': { $ref: '#/components/responses/TipoArchivoNoPermitido' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`MISMA_MARCA` o `PLAZO_CORRECCION_VENCIDO` (*propuesta*)'
+
+  /asistencia/registros/{id}/historial:
+    get:
+      tags: [Asistencia]
+      operationId: obtenerHistorialRegistro
+      summary: Histórico de un registro
+      description: |
+        Marca original y correcciones en orden. El padre solo ve registros de sus hijos y,
+        *propuesta*, no ve el respaldo ni el nombre de quien corrigió.
+      x-casos-de-uso: [CU-29, CU-39]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Histórico
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HistorialRegistro' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /asistencia/control:
+    get:
+      tags: [Asistencia]
+      operationId: tableroControl
+      summary: Tablero de faltantes del día de la regente
+      x-casos-de-uso: [CU-39]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Fecha'
+        - { name: nivelId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Tablero
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TableroControl' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /asistencia/correcciones:
+    get:
+      tags: [Asistencia]
+      operationId: listarCorrecciones
+      summary: Correcciones del periodo
+      description: Con `conMedioLicencia=true` muestra las licencias que los profesores recibieron por otro medio.
+      x-casos-de-uso: [CU-20]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Desde'
+        - $ref: '#/components/parameters/Hasta'
+        - { name: paraleloId, in: query, schema: { type: string, format: uuid } }
+        - { name: conMedioLicencia, in: query, schema: { type: boolean } }
+        - { name: tipo, in: query, schema: { $ref: '#/components/schemas/TipoCorreccion' } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de correcciones
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaCorrecciones' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /asistencia/licencias:
+    get:
+      tags: [Licencias]
+      operationId: listarLicencias
+      summary: Licencias paginadas
+      x-casos-de-uso: [CU-21]
+      x-fase: '1'
+      parameters:
+        - { name: fecha, in: query, description: Licencias vigentes ese día, schema: { type: string, format: date } }
+        - { name: alumnoId, in: query, schema: { type: integer, format: int64 } }
+        - { name: medioRecepcion, in: query, schema: { $ref: '#/components/schemas/MedioLicencia' } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de licencias
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaLicencias' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+    post:
+      tags: [Licencias]
+      operationId: registrarLicencia
+      summary: Registrar una licencia
+      description: |
+        Licencia recibida en persona, por teléfono o por WhatsApp, nunca desde la app del padre.
+        Si incluye hoy, se rechaza pasada la hora límite (RN-04). Las licencias para días futuros no tienen límite.
+      x-casos-de-uso: [CU-21]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [datos]
+              properties:
+                datos: { $ref: '#/components/schemas/LicenciaPedido' }
+                respaldo:
+                  type: string
+                  format: binary
+                  description: Documento o captura del chat
+            encoding:
+              datos: { contentType: application/json }
+      responses:
+        '201':
+          description: Licencia registrada, con las faltas que se pueden convertir
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LicenciaCreada' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`LICENCIA_SUPERPUESTA` (*propuesta*)'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`HORA_LIMITE_SUPERADA` o `FECHAS_INVALIDAS`'
+
+  /asistencia/licencias/{id}/convertir-faltas:
+    post:
+      tags: [Licencias]
+      operationId: convertirFaltas
+      summary: Convertir faltas previas a licencia
+      description: Crea una corrección por registro ligada a la licencia y publica `AsistenciaCorregida`.
+      x-casos-de-uso: [CU-21]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registroIds]
+              properties:
+                registroIds:
+                  type: array
+                  minItems: 1
+                  items: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Correcciones creadas
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Correccion' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /archivos/{id}/url:
+    get:
+      tags: [Archivos]
+      operationId: obtenerUrlArchivo
+      summary: URL firmada temporal de un archivo
+      description: |
+        Verifica que el usuario pueda ver el recurso al que pertenece el archivo y devuelve una URL
+        prefirmada de MinIO, servida a través de Nginx, que vence a los 15 minutos.
+      x-casos-de-uso: [CU-20, CU-21, CU-30]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: URL firmada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UrlFirmada' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  # ───────────────────────────── tareas ───────────────────────────────
+
+  /tareas-no-hechas:
+    post:
+      tags: [Tareas]
+      operationId: registrarTareaNoHecha
+      summary: Registrar una tarea no hecha
+      description: Publica `TareaNoHechaRegistrada` por alumno.
+      x-casos-de-uso: [CU-22]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TareaPedido' }
+      responses:
+        '201':
+          description: Tarea registrada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tarea' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`FECHA_FUTURA`, `SIN_ALUMNOS` o `ALUMNO_FUERA_DEL_PARALELO`'
+    get:
+      tags: [Tareas]
+      operationId: listarTareasNoHechas
+      summary: Tareas registradas por el profesor
+      x-casos-de-uso: [CU-23]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Desde'
+        - $ref: '#/components/parameters/Hasta'
+        - { name: paraleloId, in: query, schema: { type: string, format: uuid } }
+        - { name: materiaId, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de tareas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaTareas' }
+
+  /tareas-no-hechas/{id}:
+    get:
+      tags: [Tareas]
+      operationId: obtenerTareaNoHecha
+      summary: Detalle de la tarea con los alumnos marcados
+      x-casos-de-uso: [CU-23]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Tarea
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Tarea' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /tareas-no-hechas/{id}/alumnos/{codigo}/anular:
+    post:
+      tags: [Tareas]
+      operationId: anularTareaNoHecha
+      summary: Anular la marca de un alumno
+      description: Solo quien registró la tarea. No la borra. *Propuesta:* publica `TareaNoHechaAnulada`.
+      x-casos-de-uso: [CU-23]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/CodigoAlumno'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MotivoPedido' }
+      responses:
+        '204': { description: Marca anulada }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`YA_ANULADA`'
+
+  # ───────────────────────────── kardex ───────────────────────────────
+
+  /kardex/alumnos/{codigo}:
+    get:
+      tags: [Kardex]
+      operationId: consultarKardex
+      summary: Totales y detalle del kardex
+      description: Los totales no cuentan anuladas ni corregidas a presente; las felicitaciones van aparte.
+      x-casos-de-uso: [CU-24]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/CodigoAlumno'
+        - { name: periodoId, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Desde'
+        - $ref: '#/components/parameters/Hasta'
+        - name: tipo
+          in: query
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { $ref: '#/components/schemas/TipoIncidencia' }
+        - { name: materiaId, in: query, schema: { type: string, format: uuid } }
+        - { name: incluirAnuladas, in: query, schema: { type: boolean, default: true } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Kardex
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Kardex' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /kardex/alumnos/{codigo}/pdf:
+    post:
+      tags: [Kardex]
+      operationId: exportarKardexPdf
+      summary: Pedir el PDF del kardex
+      description: Registra el pedido `EN_PROCESO` en `exportacion_kardex` y encola la generación en el worker.
+      x-casos-de-uso: [CU-25]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/CodigoAlumno'
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/FiltrosKardex' }
+      responses:
+        '202':
+          description: Pedido registrado
+          headers:
+            Location: { $ref: '#/components/headers/Location' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportacionKardex' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /kardex/exportaciones/{id}:
+    get:
+      tags: [Kardex]
+      operationId: obtenerExportacionKardex
+      summary: Estado del PDF del kardex
+      description: |
+        `LISTA` trae `urlDescarga` firmada. `FALLIDA` (CU-25, 3a) y `VENCIDA` (CU-25, 4a)
+        se resuelven con otro `POST`. *Propuesta:* el PDF vence 1 hora después de generarse.
+      x-casos-de-uso: [CU-25]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Exportación
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExportacionKardex' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  # ────────────────────────── notificaciones ──────────────────────────
+
+  /mi/dispositivos:
+    post:
+      tags: [Notificaciones]
+      operationId: registrarDispositivo
+      summary: Registrar el token push del celular
+      description: Queda ligado a la sesión actual. Si el token ya existe, lo actualiza.
+      x-casos-de-uso: [CU-26]
+      x-fase: '1'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DispositivoPedido' }
+      responses:
+        '200':
+          description: Dispositivo actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dispositivo' }
+        '201':
+          description: Dispositivo registrado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dispositivo' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /mi/dispositivos/{id}:
+    delete:
+      tags: [Notificaciones]
+      operationId: darDeBajaDispositivo
+      summary: Dar de baja el dispositivo
+      x-casos-de-uso: [CU-02, CU-26]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Dispositivo dado de baja }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /mi/hijos/{codigo}/avisos:
+    get:
+      tags: [Notificaciones]
+      operationId: listarAvisosDelHijo
+      summary: Avisos del hijo, del más reciente al más antiguo
+      x-casos-de-uso: [CU-29]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/CodigoAlumno'
+        - { name: categoria, in: query, schema: { $ref: '#/components/schemas/CategoriaAviso' } }
+        - { name: soloNoLeidos, in: query, schema: { type: boolean } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de avisos
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaAvisos' }
+        '404':
+          $ref: '#/components/responses/NoEncontrado'
+          description: El alumno no es hijo del tutor
+
+  /mi/avisos/{id}:
+    get:
+      tags: [Notificaciones]
+      operationId: obtenerAviso
+      summary: Detalle del aviso, con el original y sus correcciones
+      x-casos-de-uso: [CU-29]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Aviso
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AvisoDetalle' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /mi/avisos/{id}/leido:
+    post:
+      tags: [Notificaciones]
+      operationId: marcarAvisoLeido
+      summary: Marcar el aviso como leído
+      x-casos-de-uso: [CU-29]
+      x-fase: '1'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Aviso leído }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /mi/avisos/no-leidos:
+    get:
+      tags: [Notificaciones]
+      operationId: contarAvisosNoLeidos
+      summary: Avisos no leídos por hijo
+      x-casos-de-uso: [CU-29]
+      x-fase: '1'
+      responses:
+        '200':
+          description: Contadores
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [codigo, noLeidos]
+                  properties:
+                    codigo: { $ref: '#/components/schemas/CodigoAlumno' }
+                    noLeidos: { type: integer }
+
+  # ─────────────────────── observaciones (fase 2) ──────────────────────
+
+  /observaciones:
+    post:
+      tags: [Observaciones]
+      operationId: registrarObservacion
+      summary: Registrar una llamada de atención o una felicitación
+      description: |
+        `materiaId` es obligatorio si la registra un profesor y nulo si la registra la regente (*propuesta*).
+        Publica `LlamadaAtencionRegistrada` o `FelicitacionRegistrada` por alumno.
+      x-casos-de-uso: [CU-42]
+      x-fase: '2'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObservacionPedido' }
+      responses:
+        '201':
+          description: Observación registrada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Observacion' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`FECHA_FUTURA` o `SIN_ALUMNOS`'
+    get:
+      tags: [Observaciones]
+      operationId: listarObservaciones
+      summary: Observaciones registradas por el usuario
+      x-casos-de-uso: [CU-43]
+      x-fase: '2'
+      parameters:
+        - { name: tipo, in: query, schema: { $ref: '#/components/schemas/TipoObservacion' } }
+        - $ref: '#/components/parameters/Desde'
+        - $ref: '#/components/parameters/Hasta'
+        - { name: paraleloId, in: query, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de observaciones
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaObservaciones' }
+
+  /observaciones/{id}:
+    get:
+      tags: [Observaciones]
+      operationId: obtenerObservacion
+      summary: Detalle de la observación
+      x-casos-de-uso: [CU-43]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Observación
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Observacion' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /observaciones/{id}/alumnos/{codigo}/anular:
+    post:
+      tags: [Observaciones]
+      operationId: anularObservacion
+      summary: Anular la observación de un alumno
+      description: Solo quien la registró. Publica `ObservacionAnulada`.
+      x-casos-de-uso: [CU-43]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/CodigoAlumno'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MotivoPedido' }
+      responses:
+        '204': { description: Observación anulada }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`YA_ANULADA`'
+
+  # ─────────────────────── comunicados (fase 2) ───────────────────────
+
+  /comunicados/destinos-disponibles:
+    get:
+      tags: [Comunicados]
+      operationId: listarDestinosDisponibles
+      summary: Niveles, paralelos y alumnos que el usuario puede elegir
+      x-casos-de-uso: [CU-30]
+      x-fase: '2'
+      responses:
+        '200':
+          description: Destinos
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DestinosDisponibles' }
+
+  /comunicados:
+    post:
+      tags: [Comunicados]
+      operationId: crearComunicado
+      summary: Crear un comunicado en borrador
+      x-casos-de-uso: [CU-30]
+      x-fase: '2'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComunicadoPedido' }
+      responses:
+        '201':
+          description: Borrador creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Comunicado' }
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+          description: '`DESTINO_FUERA_DE_ALCANCE`'
+    get:
+      tags: [Comunicados]
+      operationId: listarComunicados
+      summary: Comunicados del emisor (la dirección ve todos)
+      x-casos-de-uso: [CU-30, CU-32]
+      x-fase: '2'
+      parameters:
+        - { name: estado, in: query, schema: { type: string, enum: [BORRADOR, ENVIADO] } }
+        - $ref: '#/components/parameters/Desde'
+        - $ref: '#/components/parameters/Hasta'
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de comunicados
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaComunicados' }
+
+  /comunicados/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Comunicados]
+      operationId: obtenerComunicado
+      summary: Detalle del comunicado
+      x-casos-de-uso: [CU-30, CU-32]
+      x-fase: '2'
+      responses:
+        '200':
+          description: Comunicado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Comunicado' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+    put:
+      tags: [Comunicados]
+      operationId: editarComunicado
+      summary: Editar un borrador
+      x-casos-de-uso: [CU-30]
+      x-fase: '2'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComunicadoPedido' }
+      responses:
+        '200':
+          description: Borrador actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Comunicado' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`COMUNICADO_YA_ENVIADO`'
+    delete:
+      tags: [Comunicados]
+      operationId: eliminarComunicado
+      summary: Eliminar un borrador
+      x-casos-de-uso: [CU-30]
+      x-fase: '2'
+      responses:
+        '204': { description: Borrador eliminado }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`COMUNICADO_YA_ENVIADO`'
+
+  /comunicados/{id}/imagenes:
+    post:
+      tags: [Comunicados]
+      operationId: agregarImagen
+      summary: Agregar una imagen al borrador (RN-10)
+      description: '*Propuesta:* hasta 5 imágenes JPG o PNG de 2 MB cada una después de reducirlas.'
+      x-casos-de-uso: [CU-30]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archivo, orden]
+              properties:
+                archivo: { type: string, format: binary }
+                orden: { type: integer, minimum: 1 }
+      responses:
+        '201':
+          description: Imagen agregada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Adjunto' }
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+          description: El rol no puede enviar imágenes (pendiente de definir)
+        '413': { $ref: '#/components/responses/ArchivoDemasiadoGrande' }
+        '415': { $ref: '#/components/responses/TipoArchivoNoPermitido' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`LIMITE_IMAGENES` (*propuesta*)'
+
+  /comunicados/{id}/imagenes/{adjuntoId}:
+    delete:
+      tags: [Comunicados]
+      operationId: quitarImagen
+      summary: Quitar una imagen del borrador
+      x-casos-de-uso: [CU-30]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: adjuntoId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Imagen quitada }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /comunicados/{id}/enviar:
+    post:
+      tags: [Comunicados]
+      operationId: enviarComunicado
+      summary: Enviar el comunicado
+      description: Resuelve los tutores de los destinos, pasa a `ENVIADO` y publica `ComunicadoPublicado`.
+      x-casos-de-uso: [CU-30]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Comunicado enviado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [destinatarios]
+                properties:
+                  destinatarios: { type: integer }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`COMUNICADO_YA_ENVIADO`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`SIN_DESTINATARIOS`'
+
+  /comunicados/{id}/lecturas:
+    get:
+      tags: [Comunicados]
+      operationId: consultarLecturas
+      summary: Quién leyó el comunicado
+      x-casos-de-uso: [CU-32]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: estado, in: query, schema: { type: string, enum: [PENDIENTE, ABIERTO, CONFIRMADO] } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Totales y detalle
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Lecturas' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /comunicados/{id}/recordatorio:
+    post:
+      tags: [Comunicados]
+      operationId: enviarRecordatorio
+      summary: Reenviar a los tutores pendientes (*propuesta*)
+      x-casos-de-uso: [CU-32]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '202':
+          description: Recordatorio encolado
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tutores]
+                properties:
+                  tutores: { type: integer }
+        '429':
+          $ref: '#/components/responses/DemasiadosPedidos'
+          description: '`RECORDATORIO_RECIENTE` (*propuesta:* uno cada 24 horas)'
+
+  /mi/comunicados:
+    get:
+      tags: [Comunicados]
+      operationId: listarMisComunicados
+      summary: Comunicados recibidos por el padre
+      x-casos-de-uso: [CU-31]
+      x-fase: '2'
+      parameters:
+        - { name: alumnoId, in: query, schema: { type: integer, format: int64 } }
+        - { name: soloPendientes, in: query, schema: { type: boolean } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de comunicados recibidos
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaComunicadosRecibidos' }
+
+  /mi/comunicados/{id}:
+    get:
+      tags: [Comunicados]
+      operationId: leerComunicado
+      summary: Leer un comunicado
+      description: La primera vez registra la apertura (`abierto_en`).
+      x-casos-de-uso: [CU-31]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Comunicado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ComunicadoRecibido' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /mi/comunicados/{id}/confirmar:
+    post:
+      tags: [Comunicados]
+      operationId: confirmarComunicado
+      summary: Confirmar la lectura
+      x-casos-de-uso: [CU-31]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Lectura confirmada }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`NO_REQUIERE_CONFIRMACION`'
+
+  # ──────────────────────── reuniones (fase 2) ────────────────────────
+
+  /entrevistas:
+    post:
+      tags: [Reuniones]
+      operationId: programarEntrevista
+      summary: Programar una entrevista
+      description: Crea la entrevista en `PROPUESTA` y publica `EntrevistaPropuesta`.
+      x-casos-de-uso: [CU-33]
+      x-fase: '2'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EntrevistaPedido' }
+      responses:
+        '201':
+          description: Entrevista propuesta
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entrevista' }
+        '403':
+          $ref: '#/components/responses/SinPermiso'
+          description: '`ALUMNO_FUERA_DE_ALCANCE`'
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`FECHA_PASADA`'
+    get:
+      tags: [Reuniones]
+      operationId: listarEntrevistas
+      summary: Entrevistas y solicitudes del profesor
+      x-casos-de-uso: [CU-33, CU-36]
+      x-fase: '2'
+      parameters:
+        - { name: estado, in: query, schema: { $ref: '#/components/schemas/EstadoEntrevista' } }
+        - $ref: '#/components/parameters/Desde'
+        - $ref: '#/components/parameters/Hasta'
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de entrevistas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaEntrevistas' }
+
+  /entrevistas/{id}:
+    get:
+      tags: [Reuniones]
+      operationId: obtenerEntrevista
+      summary: Detalle con el historial de estados
+      x-casos-de-uso: [CU-33, CU-34, CU-35, CU-36]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Entrevista
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entrevista' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /entrevistas/{id}/proponer:
+    post:
+      tags: [Reuniones]
+      operationId: proponerFecha
+      summary: Proponer fecha, hora y lugar
+      description: Desde `SOLICITADA` o `REPROGRAMACION_PEDIDA`; pasa a `PROPUESTA`.
+      x-casos-de-uso: [CU-33, CU-36]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PropuestaEntrevista' }
+      responses:
+        '200':
+          description: Entrevista propuesta
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entrevista' }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`TRANSICION_NO_PERMITIDA`'
+
+  /entrevistas/{id}/rechazar:
+    post:
+      tags: [Reuniones]
+      operationId: rechazarSolicitudReunion
+      summary: Rechazar una solicitud de reunión
+      x-casos-de-uso: [CU-36]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MotivoPedido' }
+      responses:
+        '204': { description: Solicitud rechazada }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`TRANSICION_NO_PERMITIDA`'
+
+  /entrevistas/{id}/confirmar:
+    post:
+      tags: [Reuniones]
+      operationId: confirmarEntrevista
+      summary: Confirmar la entrevista (padre)
+      description: Publica `EntrevistaConfirmada`.
+      x-casos-de-uso: [CU-34]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '204': { description: Entrevista confirmada }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`TRANSICION_NO_PERMITIDA`'
+
+  /entrevistas/{id}/pedir-otra-fecha:
+    post:
+      tags: [Reuniones]
+      operationId: pedirOtraFecha
+      summary: Pedir otra fecha (padre)
+      description: Pasa a `REPROGRAMACION_PEDIDA`.
+      x-casos-de-uso: [CU-34]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PedirOtraFechaPedido' }
+      responses:
+        '204': { description: Pedido registrado }
+        '409':
+          $ref: '#/components/responses/Conflicto'
+          description: '`TRANSICION_NO_PERMITIDA`'
+
+  /mi/hijos/{codigo}/profesores:
+    get:
+      tags: [Reuniones]
+      operationId: listarProfesoresDelHijo
+      summary: Profesores del hijo con su materia
+      x-casos-de-uso: [CU-35]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/CodigoAlumno'
+      responses:
+        '200':
+          description: Profesores
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ProfesorDelHijo' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+  /mi/solicitudes-reunion:
+    post:
+      tags: [Reuniones]
+      operationId: solicitarReunion
+      summary: Solicitar una reunión (padre)
+      description: Crea una entrevista `SOLICITADA`. *Propuesta:* publica `ReunionSolicitada`.
+      x-casos-de-uso: [CU-35]
+      x-fase: '2'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SolicitudReunionPedido' }
+      responses:
+        '201':
+          description: Solicitud creada
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entrevista' }
+        '422':
+          $ref: '#/components/responses/ReglaDeNegocio'
+          description: '`PROFESOR_NO_ENSENA_AL_ALUMNO`'
+
+  /mi/entrevistas:
+    get:
+      tags: [Reuniones]
+      operationId: listarMisEntrevistas
+      summary: Entrevistas de los hijos del tutor
+      x-casos-de-uso: [CU-34, CU-35]
+      x-fase: '2'
+      parameters:
+        - { name: alumnoId, in: query, schema: { type: integer, format: int64 } }
+        - { name: estado, in: query, schema: { $ref: '#/components/schemas/EstadoEntrevista' } }
+        - $ref: '#/components/parameters/Pagina'
+        - $ref: '#/components/parameters/Tamanio'
+      responses:
+        '200':
+          description: Página de entrevistas
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PaginaEntrevistas' }
+
+  # ─────────────────────── vista general (fase 2) ──────────────────────
+
+  /vista-general/resumen:
+    get:
+      tags: [Vista general]
+      operationId: resumenVistaGeneral
+      summary: Indicadores del día y del periodo
+      x-casos-de-uso: [CU-38]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Fecha'
+        - { name: periodoId, in: query, schema: { type: string, format: uuid } }
+        - { name: nivelId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Indicadores
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VistaGeneralResumen' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+
+  /vista-general/paralelos/{id}:
+    get:
+      tags: [Vista general]
+      operationId: detalleParaleloVistaGeneral
+      summary: Detalle de un paralelo con sus alumnos y totales
+      x-casos-de-uso: [CU-38]
+      x-fase: '2'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - { name: periodoId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Detalle del paralelo
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VistaGeneralParalelo' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+
+components:
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Token de acceso con `sub` (usuario), `roles` y `sid` (sesión). *Propuesta:* vence a los 15 minutos.
+
+  headers:
+    Location:
+      description: Ruta del recurso creado
+      schema: { type: string }
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    CodigoAlumno:
+      name: codigo
+      in: path
+      required: true
+      description: Código del alumno entregado por el colegio (RN-09)
+      schema: { $ref: '#/components/schemas/CodigoAlumno' }
+    Pagina:
+      name: pagina
+      in: query
+      description: Número de página, desde 0
+      schema: { type: integer, minimum: 0, default: 0 }
+    Tamanio:
+      name: tamanio
+      in: query
+      description: Filas por página (*propuesta:* 20 por defecto, 100 como máximo)
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Orden:
+      name: orden
+      in: query
+      description: Campo y sentido, por ejemplo `apellidos,asc`
+      schema: { type: string }
+    Fecha:
+      name: fecha
+      in: query
+      description: Por defecto hoy, en hora de Bolivia
+      schema: { type: string, format: date }
+    Desde:
+      name: desde
+      in: query
+      schema: { type: string, format: date }
+    Hasta:
+      name: hasta
+      in: query
+      schema: { type: string, format: date }
+
+  responses:
+    Validacion:
+      description: '`VALIDACION`: faltan datos o tienen formato inválido'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    NoAutenticado:
+      description: '`NO_AUTENTICADO` o `SESION_CERRADA`'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    SinPermiso:
+      description: '`SIN_PERMISO`: el rol o el alcance no lo permiten'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    NoEncontrado:
+      description: '`NO_ENCONTRADO`: no existe o no es visible para el usuario'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    Conflicto:
+      description: Choca con el estado actual
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    ArchivoDemasiadoGrande:
+      description: '`ARCHIVO_DEMASIADO_GRANDE`'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    TipoArchivoNoPermitido:
+      description: '`TIPO_ARCHIVO_NO_PERMITIDO`'
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    ReglaDeNegocio:
+      description: Datos válidos que una regla de negocio rechaza
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+    DemasiadosPedidos:
+      description: '`DEMASIADOS_PEDIDOS`: se superó el límite de pedidos. Si el límite lo aplica Nginx, la respuesta puede no traer cuerpo'
+      headers:
+        Retry-After:
+          description: Segundos que hay que esperar
+          schema: { type: integer }
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problema' }
+
+  schemas:
+
+    # ── Comunes ──
+
+    Problema:
+      type: object
+      description: Error en formato Problem Details (RFC 9457)
+      required: [title, status, codigo]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        codigo: { type: string, description: 'Código estable del error, por ejemplo `HORA_LIMITE_SUPERADA`' }
+        detail: { type: string }
+        instance: { type: string }
+        errores:
+          type: array
+          items:
+            type: object
+            required: [campo, mensaje]
+            properties:
+              campo: { type: string }
+              mensaje: { type: string }
+
+    ProblemaLimiteDispositivos:
+      allOf:
+        - $ref: '#/components/schemas/Problema'
+        - type: object
+          required: [maximo, sesionesAbiertas]
+          properties:
+            maximo: { type: integer }
+            sesionesAbiertas:
+              type: array
+              items: { $ref: '#/components/schemas/SesionPropia' }
+
+    ProblemaListaYaTomada:
+      allOf:
+        - $ref: '#/components/schemas/Problema'
+        - type: object
+          required: [listaId]
+          properties:
+            listaId: { type: string, format: uuid }
+
+    PaginaBase:
+      type: object
+      required: [contenido, pagina, tamanio, total, totalPaginas]
+      properties:
+        contenido: { type: array, items: {} }
+        pagina: { type: integer }
+        tamanio: { type: integer }
+        total: { type: integer, format: int64 }
+        totalPaginas: { type: integer }
+
+    CodigoAlumno:
+      type: integer
+      format: int64
+      minimum: 1
+      description: Código único del alumno, administrado por el colegio en otro sistema (RN-09)
+
+    Hora:
+      type: string
+      pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+      examples: ['08:30']
+
+    UrlFirmada:
+      type: object
+      required: [url, expiraEn]
+      properties:
+        url: { type: string, format: uri }
+        expiraEn: { type: string, format: date-time }
+
+    MotivoPedido:
+      type: object
+      required: [motivo]
+      properties:
+        motivo: { type: string, minLength: 1, maxLength: 300 }
+
+    TrabajoAceptado:
+      type: object
+      required: [id, estado]
+      properties:
+        id: { type: string, format: uuid }
+        estado: { type: string, examples: [EN_PROCESO] }
+
+    Rol:
+      type: string
+      enum: [PADRE, PROFESOR, REGENTE, ADMINISTRATIVO, DIRECCION]
+
+    PlataformaSesion:
+      type: string
+      enum: [ANDROID, WEB]
+
+    PlataformaDispositivo:
+      type: string
+      enum: [ANDROID, IOS, WEB]
+
+    Marca:
+      type: string
+      enum: [P, F, A, L]
+      description: P presente, F falta, A atraso, L licencia
+
+    MedioLicencia:
+      type: string
+      enum: [PRESENCIAL, TELEFONO, WHATSAPP]
+
+    TipoLista:
+      type: string
+      enum: [MATERIA, CONTROL_REGENCIA]
+
+    TipoCorreccion:
+      type: string
+      enum: [MANUAL, AUTOMATICA_POR_PRESENCIA]
+
+    Parentesco:
+      type: string
+      enum: [MADRE, PADRE, TUTOR, ABUELO, OTRO]
+
+    TipoImportacion:
+      type: string
+      enum: [ESTRUCTURA, HORARIO, ALUMNOS, TUTORES]
+
+    TipoIncidencia:
+      type: string
+      enum: [FALTA, ATRASO, LICENCIA, FALTANTE_DIA, TAREA_NO_HECHA, LLAMADA_ATENCION, FELICITACION, PRESENTE]
+
+    TipoObservacion:
+      type: string
+      enum: [LLAMADA_ATENCION, FELICITACION]
+
+    CategoriaAviso:
+      type: string
+      enum: [INCIDENCIA, CORRECCION, COMUNICADO, ENTREVISTA, OBSERVACION]
+
+    EstadoEntrevista:
+      type: string
+      enum: [SOLICITADA, PROPUESTA, REPROGRAMACION_PEDIDA, CONFIRMADA, RECHAZADA]
+
+    EstadoSolicitudBaja:
+      type: string
+      enum: [PENDIENTE, APROBADA, RECHAZADA, CANCELADA]
+
+    EstadoCuentaTutor:
+      type: string
+      enum: [PENDIENTE_ACTIVACION, ACTIVO, INACTIVO]
+
+    ResultadoIntento:
+      type: string
+      enum: [EXITOSO, CREDENCIALES_INVALIDAS, CUENTA_INACTIVA, PENDIENTE_ACTIVACION, LIMITE_DISPOSITIVOS, IP_BLOQUEADA]
+
+    # ── identidad ──
+
+    DatosDispositivo:
+      type: object
+      required: [plataforma, descripcion]
+      description: En `WEB` solo se envían `plataforma` y `descripcion`; el `User-Agent` se toma de la cabecera.
+      properties:
+        plataforma: { $ref: '#/components/schemas/PlataformaSesion' }
+        descripcion: { type: string, maxLength: 100 }
+        sistemaOperativo: { type: [string, 'null'], maxLength: 60 }
+        versionApp: { type: [string, 'null'], maxLength: 20 }
+        idInstalacion: { type: [string, 'null'], maxLength: 64 }
+
+    LoginPedido:
+      type: object
+      required: [usuario, clave, dispositivo]
+      properties:
+        usuario: { type: string, maxLength: 150, description: 'Nombre de usuario, correo o documento del tutor' }
+        clave: { type: string, format: password }
+        dispositivo: { $ref: '#/components/schemas/DatosDispositivo' }
+        cerrarSesionId:
+          type: [string, 'null']
+          format: uuid
+          description: Sesión a cerrar al reintentar después de `LIMITE_DISPOSITIVOS` (*propuesta*)
+
+    RenovarPedido:
+      type: object
+      required: [tokenRenovacion]
+      properties:
+        tokenRenovacion: { type: string }
+
+    UsuarioSesion:
+      type: object
+      required: [id, nombreCompleto, roles, estado]
+      properties:
+        id: { type: string, format: uuid }
+        nombreCompleto: { type: string }
+        roles: { type: array, items: { $ref: '#/components/schemas/Rol' } }
+        estado: { type: string, enum: [PENDIENTE_ACTIVACION, ACTIVO] }
+
+    TokensRespuesta:
+      type: object
+      required: [tokenAcceso, expiraEn, requiereActivacion]
+      properties:
+        tokenAcceso: { type: string }
+        tokenRenovacion: { type: [string, 'null'], description: Nulo mientras la cuenta no esté activada }
+        expiraEn: { type: string, format: date-time }
+        sesionId: { type: [string, 'null'], format: uuid }
+        usuario: { $ref: '#/components/schemas/UsuarioSesion' }
+        requiereActivacion: { type: boolean }
+
+    ActivacionPedido:
+      type: object
+      required: [correo, celular, claveNueva, dispositivo]
+      properties:
+        correo: { type: string, format: email, maxLength: 150 }
+        celular: { type: string, maxLength: 20 }
+        claveNueva: { type: string, format: password }
+        dispositivo: { $ref: '#/components/schemas/DatosDispositivo' }
+
+    Perfil:
+      type: object
+      required: [id, nombreCompleto, nombreUsuario, correo, roles]
+      properties:
+        id: { type: string, format: uuid }
+        nombreCompleto: { type: string }
+        nombreUsuario: { type: string }
+        correo: { type: string, format: email }
+        roles: { type: array, items: { $ref: '#/components/schemas/Rol' } }
+        celular: { type: [string, 'null'], description: Solo en tutores }
+
+    SesionPropia:
+      type: object
+      required: [id, plataforma, descripcion, abiertaEn, ultimoUsoEn]
+      properties:
+        id: { type: string, format: uuid }
+        plataforma: { $ref: '#/components/schemas/PlataformaSesion' }
+        descripcion: { type: string }
+        abiertaEn: { type: string, format: date-time }
+        ultimoUsoEn: { type: string, format: date-time }
+        actual: { type: boolean }
+
+    UsuarioPedido:
+      type: object
+      required: [nombreCompleto, nombreUsuario, correo, roles]
+      properties:
+        nombreCompleto: { type: string, maxLength: 150 }
+        nombreUsuario: { type: string, maxLength: 60 }
+        correo: { type: string, format: email, maxLength: 150 }
+        roles:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum: [PROFESOR, REGENTE, ADMINISTRATIVO, DIRECCION]
+
+    Usuario:
+      type: object
+      required: [id, nombreCompleto, nombreUsuario, correo, roles, estado, activo]
+      properties:
+        id: { type: string, format: uuid }
+        nombreCompleto: { type: string }
+        nombreUsuario: { type: string }
+        correo: { type: string, format: email }
+        roles: { type: array, items: { $ref: '#/components/schemas/Rol' } }
+        estado: { type: string, enum: [PENDIENTE_ACTIVACION, ACTIVO] }
+        activo: { type: boolean }
+        ultimoIngreso: { type: [string, 'null'], format: date-time }
+        sesionesAbiertas: { type: integer }
+
+    PaginaUsuarios:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Usuario' } }
+
+    SolicitudBaja:
+      type: object
+      required: [id, estado, solicitadaEn]
+      properties:
+        id: { type: string, format: uuid }
+        motivo: { type: [string, 'null'] }
+        estado: { $ref: '#/components/schemas/EstadoSolicitudBaja' }
+        solicitadaEn: { type: string, format: date-time }
+        resueltaEn: { type: [string, 'null'], format: date-time }
+        motivoRechazo: { type: [string, 'null'] }
+
+    SolicitudBajaDetalle:
+      allOf:
+        - $ref: '#/components/schemas/SolicitudBaja'
+        - type: object
+          required: [tutor, hijos]
+          properties:
+            tutor:
+              type: object
+              properties:
+                id: { type: string, format: uuid }
+                nombres: { type: string }
+                apellidos: { type: string }
+                documentoIdentidad: { type: string }
+            hijos:
+              type: array
+              items:
+                type: object
+                required: [codigo, nombreCompleto, otrosTutoresActivos]
+                properties:
+                  codigo: { $ref: '#/components/schemas/CodigoAlumno' }
+                  nombreCompleto: { type: string }
+                  paralelo: { type: string }
+                  otrosTutoresActivos: { type: integer }
+
+    PaginaSolicitudesBaja:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/SolicitudBajaDetalle' } }
+
+    ConteoValor:
+      type: object
+      required: [valor, cantidad]
+      properties:
+        valor: { type: string }
+        cantidad: { type: integer }
+
+    MonitoreoResumen:
+      type: object
+      required: [generadoEn, conectadosAhora, sesionesAbiertas, intentos, ipsSospechosas]
+      properties:
+        generadoEn: { type: string, format: date-time }
+        conectadosAhora:
+          type: object
+          properties:
+            total: { type: integer }
+            porRol: { type: object, additionalProperties: { type: integer } }
+            porPlataforma: { type: object, additionalProperties: { type: integer } }
+        sesionesAbiertas:
+          type: object
+          properties:
+            total: { type: integer }
+            porSistemaOperativo: { type: array, items: { $ref: '#/components/schemas/ConteoValor' } }
+            porVersionApp: { type: array, items: { $ref: '#/components/schemas/ConteoValor' } }
+        intentos:
+          type: object
+          properties:
+            total: { type: integer }
+            porResultado: { type: object, additionalProperties: { type: integer } }
+        ipsSospechosas:
+          type: array
+          items:
+            type: object
+            properties:
+              ip: { type: string }
+              intentosFallidos: { type: integer }
+              usuariosDistintos: { type: integer }
+              ultimoIntentoEn: { type: string, format: date-time }
+
+    SesionMonitoreo:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        usuarioId: { type: string, format: uuid }
+        nombreCompleto: { type: string }
+        roles: { type: array, items: { $ref: '#/components/schemas/Rol' }, description: Roles vigentes al abrir la sesión }
+        plataforma: { $ref: '#/components/schemas/PlataformaSesion' }
+        dispositivo: { type: string }
+        sistemaOperativo: { type: [string, 'null'] }
+        versionApp: { type: [string, 'null'] }
+        userAgent: { type: [string, 'null'] }
+        ipInicio: { type: string }
+        ipUltima: { type: string }
+        abiertaEn: { type: string, format: date-time }
+        ultimoUsoEn: { type: string, format: date-time }
+        cerradaEn: { type: [string, 'null'], format: date-time }
+        motivoCierre:
+          type: [string, 'null']
+          enum: [LOGOUT, CERRADA_DESDE_OTRO, EXPIRADA, BAJA_CUENTA, null]
+
+    PaginaSesionesMonitoreo:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/SesionMonitoreo' } }
+
+    IntentoIngreso:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        usuarioIngresado: { type: string }
+        usuarioId: { type: [string, 'null'], format: uuid }
+        resultado: { $ref: '#/components/schemas/ResultadoIntento' }
+        ip: { type: string }
+        plataforma: { type: [string, 'null'] }
+        userAgent: { type: [string, 'null'] }
+        intentadoEn: { type: string, format: date-time }
+
+    PaginaIntentosIngreso:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/IntentoIngreso' } }
+
+    # ── configuracion ──
+
+    Colegio:
+      type: object
+      required: [nombre, membrete]
+      properties:
+        nombre: { type: string }
+        membrete: { type: string }
+        logo: { oneOf: [{ $ref: '#/components/schemas/UrlFirmada' }, { type: 'null' }] }
+        horaLimiteLicencia: { $ref: '#/components/schemas/Hora', description: Solo para administrativos }
+        maxSesionesPorUsuario: { type: integer, minimum: 1, description: Solo para administrativos }
+
+    ColegioPedido:
+      type: object
+      required: [nombre, membrete, horaLimiteLicencia, maxSesionesPorUsuario]
+      properties:
+        nombre: { type: string, maxLength: 150 }
+        membrete: { type: string, maxLength: 300 }
+        horaLimiteLicencia: { $ref: '#/components/schemas/Hora' }
+        maxSesionesPorUsuario: { type: integer, minimum: 1 }
+
+    EnlaceExterno:
+      type: object
+      required: [url, texto]
+      properties:
+        url: { type: string, format: uri, pattern: '^https://', maxLength: 500 }
+        texto: { type: string, maxLength: 80 }
+
+    # ── academico ──
+
+    Periodo:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nombre: { type: string }
+        orden: { type: integer }
+        fechaInicio: { type: string, format: date }
+        fechaFin: { type: string, format: date }
+
+    PeriodoPedido:
+      type: object
+      required: [nombre, orden, fechaInicio, fechaFin]
+      properties:
+        nombre: { type: string, maxLength: 60 }
+        orden: { type: integer, minimum: 1 }
+        fechaInicio: { type: string, format: date }
+        fechaFin: { type: string, format: date }
+
+    Gestion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        anio: { type: integer }
+        fechaInicio: { type: string, format: date }
+        fechaFin: { type: string, format: date }
+        estado: { type: string, enum: [BORRADOR, VIGENTE, CERRADA] }
+        periodos: { type: array, items: { $ref: '#/components/schemas/Periodo' } }
+
+    GestionPedido:
+      type: object
+      required: [anio, fechaInicio, fechaFin]
+      properties:
+        anio: { type: integer, minimum: 2026 }
+        fechaInicio: { type: string, format: date }
+        fechaFin: { type: string, format: date }
+
+    NombreOrdenPedido:
+      type: object
+      required: [nombre, orden]
+      properties:
+        nombre: { type: string, maxLength: 60 }
+        orden: { type: integer, minimum: 1 }
+
+    Paralelo:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        cursoId: { type: string, format: uuid }
+        gestionId: { type: string, format: uuid }
+        nombre: { type: string }
+        nombreCompleto: { type: string, examples: ['3ro de Primaria A'] }
+        alumnos: { type: integer }
+
+    ParaleloPedido:
+      type: object
+      required: [nombre, gestionId]
+      properties:
+        nombre: { type: string, maxLength: 5 }
+        gestionId: { type: string, format: uuid }
+
+    Curso:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nivelId: { type: string, format: uuid }
+        nombre: { type: string }
+        orden: { type: integer }
+        paralelos: { type: array, items: { $ref: '#/components/schemas/Paralelo' } }
+
+    Nivel:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nombre: { type: string }
+        orden: { type: integer }
+        cursos: { type: array, items: { $ref: '#/components/schemas/Curso' } }
+
+    Materia:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nivelId: { type: string, format: uuid }
+        nombre: { type: string }
+        activa: { type: boolean }
+
+    MateriaPedido:
+      type: object
+      required: [nivelId, nombre]
+      properties:
+        nivelId: { type: string, format: uuid }
+        nombre: { type: string, maxLength: 80 }
+
+    Asignacion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        paraleloId: { type: string, format: uuid }
+        paralelo: { type: string }
+        materiaId: { type: string, format: uuid }
+        materia: { type: string }
+        profesorId: { type: string, format: uuid }
+        profesor: { type: string }
+        fechaDesde: { type: string, format: date }
+        fechaHasta: { type: [string, 'null'], format: date }
+
+    AsignacionPedido:
+      type: object
+      required: [paraleloId, materiaId, profesorId, fechaDesde]
+      properties:
+        paraleloId: { type: string, format: uuid }
+        materiaId: { type: string, format: uuid }
+        profesorId: { type: string, format: uuid }
+        fechaDesde: { type: string, format: date }
+
+    BloqueHorario:
+      type: object
+      required: [orden, horaInicio, horaFin]
+      properties:
+        id: { type: string, format: uuid, readOnly: true }
+        orden: { type: integer, minimum: 1 }
+        horaInicio: { $ref: '#/components/schemas/Hora' }
+        horaFin: { $ref: '#/components/schemas/Hora' }
+
+    CeldaHorario:
+      type: object
+      properties:
+        horarioClaseId: { type: string, format: uuid }
+        dia: { type: integer, minimum: 1, maximum: 5 }
+        bloque: { $ref: '#/components/schemas/BloqueHorario' }
+        materiaId: { type: string, format: uuid }
+        materia: { type: string }
+        profesor: { type: [string, 'null'], description: De la asignación vigente }
+
+    AlumnoResumen:
+      type: object
+      required: [codigo, nombres, apellidos]
+      properties:
+        codigo: { $ref: '#/components/schemas/CodigoAlumno' }
+        nombres: { type: string }
+        apellidos: { type: string }
+
+    Matricula:
+      type: object
+      properties:
+        paraleloId: { type: string, format: uuid }
+        paralelo: { type: string }
+        fechaDesde: { type: string, format: date }
+        fechaHasta: { type: [string, 'null'], format: date }
+        motivoCambio: { type: [string, 'null'] }
+
+    Alumno:
+      allOf:
+        - $ref: '#/components/schemas/AlumnoResumen'
+        - type: object
+          properties:
+            documentoIdentidad: { type: [string, 'null'] }
+            fechaNacimiento: { type: [string, 'null'], format: date }
+            estado: { type: string, enum: [ACTIVO, BAJA] }
+            fechaBaja: { type: [string, 'null'], format: date }
+            motivoBaja: { type: [string, 'null'] }
+            matriculaActual: { oneOf: [{ $ref: '#/components/schemas/Matricula' }, { type: 'null' }] }
+            historialCursos: { type: array, items: { $ref: '#/components/schemas/Matricula' } }
+
+    AlumnoEdicion:
+      type: object
+      required: [nombres, apellidos]
+      properties:
+        nombres: { type: string, maxLength: 80 }
+        apellidos: { type: string, maxLength: 80 }
+        documentoIdentidad: { type: [string, 'null'], maxLength: 20 }
+        fechaNacimiento: { type: [string, 'null'], format: date }
+
+    AlumnoPedido:
+      allOf:
+        - $ref: '#/components/schemas/AlumnoEdicion'
+        - type: object
+          required: [codigo, paraleloId, fechaDesde]
+          properties:
+            codigo: { $ref: '#/components/schemas/CodigoAlumno' }
+            paraleloId: { type: string, format: uuid }
+            fechaDesde: { type: string, format: date }
+
+    CambioCursoPedido:
+      type: object
+      required: [paraleloId, fechaDesde]
+      properties:
+        paraleloId: { type: string, format: uuid }
+        fechaDesde: { type: string, format: date }
+        motivo: { type: [string, 'null'], maxLength: 200 }
+
+    PaginaAlumnos:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Alumno' } }
+
+    HijoVinculado:
+      type: object
+      required: [codigo, parentesco]
+      properties:
+        codigo: { $ref: '#/components/schemas/CodigoAlumno' }
+        nombreCompleto: { type: string, readOnly: true }
+        parentesco: { $ref: '#/components/schemas/Parentesco' }
+
+    TutorEdicion:
+      type: object
+      required: [nombres, apellidos, celular]
+      properties:
+        nombres: { type: string, maxLength: 80 }
+        apellidos: { type: string, maxLength: 80 }
+        correo: { type: [string, 'null'], format: email, maxLength: 150 }
+        celular: { type: string, maxLength: 20 }
+
+    TutorPedido:
+      allOf:
+        - $ref: '#/components/schemas/TutorEdicion'
+        - type: object
+          required: [documentoIdentidad, hijos]
+          properties:
+            documentoIdentidad: { type: string, maxLength: 20 }
+            hijos: { type: array, minItems: 1, items: { $ref: '#/components/schemas/HijoVinculado' } }
+
+    Tutor:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        documentoIdentidad: { type: string }
+        nombres: { type: string }
+        apellidos: { type: string }
+        correo: { type: [string, 'null'] }
+        celular: { type: string }
+        estadoCuenta: { $ref: '#/components/schemas/EstadoCuentaTutor' }
+        hijos: { type: array, items: { $ref: '#/components/schemas/HijoVinculado' } }
+
+    TutorCreado:
+      allOf:
+        - $ref: '#/components/schemas/Tutor'
+        - type: object
+          required: [credencialInicial]
+          properties:
+            credencialInicial: { type: string, description: Se muestra una sola vez para entregarla al tutor }
+
+    PaginaTutores:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Tutor' } }
+
+    Hijo:
+      allOf:
+        - $ref: '#/components/schemas/AlumnoResumen'
+        - type: object
+          properties:
+            paralelo: { type: string }
+            avisosNoLeidos: { type: integer }
+
+    Importacion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        archivoNombre: { type: string }
+        tipo: { $ref: '#/components/schemas/TipoImportacion' }
+        estado: { type: string, enum: [EN_PROCESO, TERMINADA, RECHAZADA] }
+        filasNuevas: { type: integer }
+        filasActualizadas: { type: integer }
+        filasError: { type: integer }
+        motivoRechazo: { type: [string, 'null'] }
+        iniciadaEn: { type: string, format: date-time }
+        terminadaEn: { type: [string, 'null'], format: date-time }
+
+    PaginaImportaciones:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Importacion' } }
+
+    PaginaErroresImportacion:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido:
+              type: array
+              items:
+                type: object
+                required: [fila, motivo]
+                properties:
+                  fila: { type: integer }
+                  motivo: { type: string }
+
+    # ── asistencia ──
+
+    ListaDelDia:
+      type: object
+      properties:
+        horarioClaseId: { type: string, format: uuid }
+        bloque: { $ref: '#/components/schemas/BloqueHorario' }
+        paralelo: { type: string }
+        materia: { type: string }
+        estado: { type: string, enum: [PENDIENTE, TOMADA] }
+        listaId: { type: [string, 'null'], format: uuid }
+
+    Precarga:
+      type: object
+      properties:
+        tipo: { $ref: '#/components/schemas/TipoLista' }
+        fecha: { type: string, format: date }
+        paralelo: { type: string }
+        materia: { type: [string, 'null'] }
+        bloque: { $ref: '#/components/schemas/BloqueHorario' }
+        alumnos:
+          type: array
+          items:
+            type: object
+            properties:
+              codigo: { $ref: '#/components/schemas/CodigoAlumno' }
+              nombreCompleto: { type: string }
+              marca: { $ref: '#/components/schemas/Marca' }
+              licenciaId: { type: [string, 'null'], format: uuid }
+              faltanteDelDia: { type: boolean, description: La regente lo marcó faltante hoy }
+
+    ListaPedido:
+      type: object
+      required: [id, tipo, fecha, origen, registros]
+      description: '`horarioClaseId` en listas `MATERIA`; `paraleloId` en listas `CONTROL_REGENCIA`.'
+      properties:
+        id: { type: string, format: uuid, description: Generado por la app para no duplicar listas enviadas sin conexión }
+        tipo: { $ref: '#/components/schemas/TipoLista' }
+        horarioClaseId: { type: [string, 'null'], format: uuid }
+        paraleloId: { type: [string, 'null'], format: uuid }
+        fecha: { type: string, format: date }
+        origen: { type: string, enum: [EN_LINEA, SIN_CONEXION] }
+        tomadaEn: { type: string, format: date-time }
+        registros:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [alumnoId, marca]
+            properties:
+              alumnoId: { $ref: '#/components/schemas/CodigoAlumno' }
+              marca: { $ref: '#/components/schemas/Marca' }
+
+    ListaGuardada:
+      type: object
+      required: [id, resumen, faltantesCorregidos]
+      properties:
+        id: { type: string, format: uuid }
+        resumen:
+          type: object
+          properties:
+            presentes: { type: integer }
+            faltas: { type: integer }
+            atrasos: { type: integer }
+            licencias: { type: integer }
+        faltantesCorregidos:
+          type: array
+          description: Faltantes del día corregidos solos por esta lista (CU-39, 3b)
+          items:
+            type: object
+            properties:
+              alumnoId: { $ref: '#/components/schemas/CodigoAlumno' }
+              marcaAnterior: { $ref: '#/components/schemas/Marca' }
+              marcaNueva: { $ref: '#/components/schemas/Marca' }
+
+    RegistroAsistencia:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        alumno: { $ref: '#/components/schemas/AlumnoResumen' }
+        marca: { $ref: '#/components/schemas/Marca' }
+        marcaOriginal: { $ref: '#/components/schemas/Marca' }
+        corregido: { type: boolean }
+
+    ListaAsistencia:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tipo: { $ref: '#/components/schemas/TipoLista' }
+        fecha: { type: string, format: date }
+        paralelo: { type: string }
+        materia: { type: [string, 'null'] }
+        bloque: { $ref: '#/components/schemas/BloqueHorario' }
+        registradaPor: { type: string }
+        registradaEn: { type: string, format: date-time }
+        origen: { type: string, enum: [EN_LINEA, SIN_CONEXION] }
+        registros: { type: array, items: { $ref: '#/components/schemas/RegistroAsistencia' } }
+
+    CorreccionPedido:
+      type: object
+      required: [marcaNueva, motivo]
+      properties:
+        marcaNueva: { $ref: '#/components/schemas/Marca' }
+        motivo: { type: string, maxLength: 200 }
+        medioLicencia:
+          oneOf: [{ $ref: '#/components/schemas/MedioLicencia' }, { type: 'null' }]
+          description: Solo al cambiar `F` a `L` por una licencia recibida por otro medio (RN-05)
+
+    Correccion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        registroId: { type: string, format: uuid }
+        marcaAnterior: { $ref: '#/components/schemas/Marca' }
+        marcaNueva: { $ref: '#/components/schemas/Marca' }
+        motivo: { type: string }
+        tipo: { $ref: '#/components/schemas/TipoCorreccion' }
+        licenciaId: { type: [string, 'null'], format: uuid }
+        medioLicencia: { oneOf: [{ $ref: '#/components/schemas/MedioLicencia' }, { type: 'null' }] }
+        respaldoArchivoId: { type: [string, 'null'], format: uuid, description: 'Se ve con `GET /archivos/{id}/url`' }
+        corregidaPor: { type: [string, 'null'], description: Nulo si la hizo el sistema }
+        corregidaEn: { type: string, format: date-time }
+
+    PaginaCorrecciones:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Correccion' } }
+
+    HistorialRegistro:
+      type: object
+      properties:
+        registroId: { type: string, format: uuid }
+        alumno: { $ref: '#/components/schemas/AlumnoResumen' }
+        fecha: { type: string, format: date }
+        tipoLista: { $ref: '#/components/schemas/TipoLista' }
+        marcaVigente: { $ref: '#/components/schemas/Marca' }
+        historial:
+          type: array
+          items:
+            type: object
+            properties:
+              marca: { $ref: '#/components/schemas/Marca' }
+              en: { type: string, format: date-time }
+              por: { type: [string, 'null'], description: '*Propuesta:* no se muestra al padre' }
+              tipo: { type: string, enum: [ORIGINAL, MANUAL, AUTOMATICA_POR_PRESENCIA] }
+              motivo: { type: [string, 'null'] }
+
+    TableroControl:
+      type: object
+      properties:
+        fecha: { type: string, format: date }
+        paralelos:
+          type: array
+          items:
+            type: object
+            properties:
+              paraleloId: { type: string, format: uuid }
+              nombre: { type: string }
+              estado: { type: string, enum: [PENDIENTE, TOMADA] }
+              listaId: { type: [string, 'null'], format: uuid }
+              faltantes:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    registroId: { type: string, format: uuid }
+                    codigo: { $ref: '#/components/schemas/CodigoAlumno' }
+                    nombreCompleto: { type: string }
+                    marcaVigente: { $ref: '#/components/schemas/Marca' }
+                    corregido: { type: boolean }
+
+    LicenciaPedido:
+      type: object
+      required: [alumnoId, fechaDesde, fechaHasta, motivo, medioRecepcion]
+      properties:
+        alumnoId: { $ref: '#/components/schemas/CodigoAlumno' }
+        fechaDesde: { type: string, format: date }
+        fechaHasta: { type: string, format: date }
+        motivo: { type: string, maxLength: 200 }
+        medioRecepcion: { $ref: '#/components/schemas/MedioLicencia' }
+
+    Licencia:
+      allOf:
+        - $ref: '#/components/schemas/LicenciaPedido'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            alumno: { $ref: '#/components/schemas/AlumnoResumen' }
+            respaldoArchivoId: { type: [string, 'null'], format: uuid }
+            registradaPor: { type: string }
+            registradaEn: { type: string, format: date-time }
+
+    LicenciaCreada:
+      type: object
+      required: [id, faltasConvertibles]
+      properties:
+        id: { type: string, format: uuid }
+        faltasConvertibles:
+          type: array
+          description: Faltas ya registradas en esas fechas que se pueden convertir (CU-21, 4a)
+          items:
+            type: object
+            properties:
+              registroId: { type: string, format: uuid }
+              fecha: { type: string, format: date }
+              materia: { type: [string, 'null'] }
+              bloque: { type: integer }
+
+    PaginaLicencias:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Licencia' } }
+
+    # ── tareas y observaciones ──
+
+    MarcaAlumno:
+      type: object
+      properties:
+        alumno: { $ref: '#/components/schemas/AlumnoResumen' }
+        anuladaEn: { type: [string, 'null'], format: date-time }
+        motivoAnulacion: { type: [string, 'null'] }
+
+    TareaPedido:
+      type: object
+      required: [paraleloId, materiaId, fecha, descripcion, alumnoIds]
+      properties:
+        paraleloId: { type: string, format: uuid }
+        materiaId: { type: string, format: uuid }
+        fecha: { type: string, format: date }
+        descripcion: { type: string, maxLength: 300 }
+        alumnoIds: { type: array, minItems: 1, items: { $ref: '#/components/schemas/CodigoAlumno' } }
+
+    Tarea:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        paralelo: { type: string }
+        materia: { type: string }
+        fecha: { type: string, format: date }
+        descripcion: { type: string }
+        registradaEn: { type: string, format: date-time }
+        alumnos: { type: array, items: { $ref: '#/components/schemas/MarcaAlumno' } }
+
+    PaginaTareas:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Tarea' } }
+
+    ObservacionPedido:
+      type: object
+      required: [tipo, paraleloId, fecha, descripcion, alumnoIds]
+      properties:
+        tipo: { $ref: '#/components/schemas/TipoObservacion' }
+        paraleloId: { type: string, format: uuid }
+        materiaId: { type: [string, 'null'], format: uuid }
+        fecha: { type: string, format: date }
+        descripcion: { type: string, maxLength: 500 }
+        alumnoIds: { type: array, minItems: 1, items: { $ref: '#/components/schemas/CodigoAlumno' } }
+
+    Observacion:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        tipo: { $ref: '#/components/schemas/TipoObservacion' }
+        paralelo: { type: string }
+        materia: { type: [string, 'null'] }
+        fecha: { type: string, format: date }
+        descripcion: { type: string }
+        registradaEn: { type: string, format: date-time }
+        alumnos: { type: array, items: { $ref: '#/components/schemas/MarcaAlumno' } }
+
+    PaginaObservaciones:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Observacion' } }
+
+    # ── kardex ──
+
+    FiltrosKardex:
+      type: object
+      properties:
+        periodoId: { type: [string, 'null'], format: uuid }
+        desde: { type: [string, 'null'], format: date }
+        hasta: { type: [string, 'null'], format: date }
+        tipo: { type: array, items: { $ref: '#/components/schemas/TipoIncidencia' } }
+        materiaId: { type: [string, 'null'], format: uuid }
+
+    IncidenciaKardex:
+      type: object
+      properties:
+        fecha: { type: string, format: date }
+        tipoOriginal: { $ref: '#/components/schemas/TipoIncidencia' }
+        tipoActual: { $ref: '#/components/schemas/TipoIncidencia' }
+        estado: { type: string, enum: [VIGENTE, CORREGIDA, ANULADA] }
+        materia: { type: [string, 'null'] }
+        horaInicio: { oneOf: [{ $ref: '#/components/schemas/Hora' }, { type: 'null' }] }
+        descripcion: { type: [string, 'null'] }
+        registradaPor: { type: string }
+        cambios:
+          type: array
+          items:
+            type: object
+            properties:
+              tipoNuevo: { oneOf: [{ $ref: '#/components/schemas/TipoIncidencia' }, { type: 'null' }] }
+              motivo: { type: string }
+              realizadoPor: { type: string, description: '"Sistema" si fue automático' }
+              realizadoEn: { type: string, format: date-time }
+
+    Kardex:
+      type: object
+      properties:
+        alumno:
+          allOf:
+            - $ref: '#/components/schemas/AlumnoResumen'
+            - type: object
+              properties:
+                paralelo: { type: string }
+        totales:
+          type: object
+          description: Totales por tipo, sin anuladas ni corregidas a presente
+          additionalProperties: { type: integer }
+        felicitaciones: { type: integer }
+        detalle:
+          allOf:
+            - $ref: '#/components/schemas/PaginaBase'
+            - properties:
+                contenido: { type: array, items: { $ref: '#/components/schemas/IncidenciaKardex' } }
+
+    ExportacionKardex:
+      type: object
+      required: [id, estado]
+      properties:
+        id: { type: string, format: uuid }
+        estado: { type: string, enum: [EN_PROCESO, LISTA, FALLIDA, VENCIDA] }
+        urlDescarga: { type: [string, 'null'], format: uri, description: Solo en `LISTA`; URL firmada temporal }
+        venceEn: { type: [string, 'null'], format: date-time }
+        error: { type: [string, 'null'] }
+        solicitadaEn: { type: string, format: date-time }
+
+    # ── notificaciones ──
+
+    DispositivoPedido:
+      type: object
+      required: [tokenPush, plataforma]
+      properties:
+        tokenPush: { type: string, maxLength: 500 }
+        plataforma: { $ref: '#/components/schemas/PlataformaDispositivo' }
+        descripcion: { type: [string, 'null'], maxLength: 100 }
+
+    Dispositivo:
+      allOf:
+        - $ref: '#/components/schemas/DispositivoPedido'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            registradoEn: { type: string, format: date-time }
+
+    Aviso:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        categoria: { $ref: '#/components/schemas/CategoriaAviso' }
+        tipoIncidencia: { oneOf: [{ $ref: '#/components/schemas/TipoIncidencia' }, { type: 'null' }] }
+        titulo: { type: string }
+        texto: { type: string }
+        esResumen: { type: boolean }
+        fechaEvento: { type: string, format: date }
+        creadoEn: { type: string, format: date-time }
+        leido: { type: boolean }
+        avisoOriginalId: { type: [string, 'null'], format: uuid }
+        referencia:
+          type: object
+          properties:
+            tipo: { type: string, enum: [REGISTRO_ASISTENCIA, TAREA_ALUMNO, OBSERVACION_ALUMNO, COMUNICADO, ENTREVISTA] }
+            id: { type: string, format: uuid }
+
+    AvisoDetalle:
+      allOf:
+        - $ref: '#/components/schemas/Aviso'
+        - type: object
+          properties:
+            original: { oneOf: [{ $ref: '#/components/schemas/Aviso' }, { type: 'null' }] }
+            correcciones: { type: array, items: { $ref: '#/components/schemas/Aviso' } }
+
+    PaginaAvisos:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Aviso' } }
+
+    # ── comunicados ──
+
+    Destino:
+      type: object
+      required: [tipo]
+      description: '`referenciaId` en `NIVEL` y `PARALELO`; `alumnoId` en `ALUMNO`.'
+      properties:
+        tipo: { type: string, enum: [NIVEL, PARALELO, ALUMNO] }
+        referenciaId: { type: [string, 'null'], format: uuid }
+        alumnoId: { oneOf: [{ $ref: '#/components/schemas/CodigoAlumno' }, { type: 'null' }] }
+
+    DestinosDisponibles:
+      type: object
+      properties:
+        niveles: { type: array, items: { $ref: '#/components/schemas/Nivel' } }
+        paralelos: { type: array, items: { $ref: '#/components/schemas/Paralelo' } }
+        alumnos: { type: array, items: { $ref: '#/components/schemas/AlumnoResumen' } }
+
+    Adjunto:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        nombreArchivo: { type: string }
+        tipoMime: { type: string }
+        tamanoBytes: { type: integer }
+        esImagen: { type: boolean }
+        orden: { type: integer }
+        anchoPx: { type: [integer, 'null'] }
+        altoPx: { type: [integer, 'null'] }
+        url: { $ref: '#/components/schemas/UrlFirmada' }
+
+    ComunicadoPedido:
+      type: object
+      required: [titulo, texto, requiereConfirmacion, destinos]
+      properties:
+        titulo: { type: string, maxLength: 150 }
+        texto: { type: string }
+        requiereConfirmacion: { type: boolean }
+        destinos: { type: array, items: { $ref: '#/components/schemas/Destino' } }
+
+    Comunicado:
+      allOf:
+        - $ref: '#/components/schemas/ComunicadoPedido'
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            emisor: { type: string }
+            estado: { type: string, enum: [BORRADOR, ENVIADO] }
+            creadoEn: { type: string, format: date-time }
+            enviadoEn: { type: [string, 'null'], format: date-time }
+            adjuntos: { type: array, items: { $ref: '#/components/schemas/Adjunto' } }
+
+    PaginaComunicados:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Comunicado' } }
+
+    Lecturas:
+      type: object
+      properties:
+        totales:
+          type: object
+          properties:
+            enviados: { type: integer }
+            abiertos: { type: integer }
+            confirmados: { type: integer }
+            pendientes: { type: integer }
+        detalle:
+          allOf:
+            - $ref: '#/components/schemas/PaginaBase'
+            - properties:
+                contenido:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      tutorId: { type: string, format: uuid }
+                      tutor: { type: string }
+                      alumnos: { type: array, items: { $ref: '#/components/schemas/AlumnoResumen' } }
+                      abiertoEn: { type: [string, 'null'], format: date-time }
+                      confirmadoEn: { type: [string, 'null'], format: date-time }
+
+    ComunicadoRecibido:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        titulo: { type: string }
+        texto: { type: string }
+        emisor: { type: string }
+        enviadoEn: { type: string, format: date-time }
+        requiereConfirmacion: { type: boolean }
+        abierto: { type: boolean }
+        confirmado: { type: boolean }
+        alumnos: { type: array, items: { $ref: '#/components/schemas/AlumnoResumen' } }
+        adjuntos: { type: array, items: { $ref: '#/components/schemas/Adjunto' } }
+
+    PaginaComunicadosRecibidos:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/ComunicadoRecibido' } }
+
+    # ── reuniones ──
+
+    PropuestaEntrevista:
+      type: object
+      required: [fecha, hora, lugar]
+      properties:
+        fecha: { type: string, format: date }
+        hora: { $ref: '#/components/schemas/Hora' }
+        lugar: { type: string, maxLength: 100 }
+
+    EntrevistaPedido:
+      allOf:
+        - $ref: '#/components/schemas/PropuestaEntrevista'
+        - type: object
+          required: [alumnoId, motivo]
+          properties:
+            alumnoId: { $ref: '#/components/schemas/CodigoAlumno' }
+            motivo: { type: string, maxLength: 500 }
+
+    PedirOtraFechaPedido:
+      type: object
+      required: [fechaSugerida, horaSugerida]
+      properties:
+        fechaSugerida: { type: string, format: date }
+        horaSugerida: { $ref: '#/components/schemas/Hora' }
+        nota: { type: [string, 'null'], maxLength: 500 }
+
+    SolicitudReunionPedido:
+      type: object
+      required: [alumnoId, profesorId, motivo]
+      properties:
+        alumnoId: { $ref: '#/components/schemas/CodigoAlumno' }
+        profesorId: { type: string, format: uuid }
+        motivo: { type: string, maxLength: 500 }
+        preferencias: { type: [string, 'null'], maxLength: 200 }
+
+    Entrevista:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        profesor: { type: string }
+        alumno: { $ref: '#/components/schemas/AlumnoResumen' }
+        origen: { type: string, enum: [PROFESOR, TUTOR] }
+        estado: { $ref: '#/components/schemas/EstadoEntrevista' }
+        motivo: { type: string }
+        preferencias: { type: [string, 'null'] }
+        fecha: { type: [string, 'null'], format: date }
+        hora: { oneOf: [{ $ref: '#/components/schemas/Hora' }, { type: 'null' }] }
+        lugar: { type: [string, 'null'] }
+        historial:
+          type: array
+          items:
+            type: object
+            properties:
+              estadoAnterior: { oneOf: [{ $ref: '#/components/schemas/EstadoEntrevista' }, { type: 'null' }] }
+              estadoNuevo: { $ref: '#/components/schemas/EstadoEntrevista' }
+              fechaSugerida: { type: [string, 'null'], format: date }
+              horaSugerida: { oneOf: [{ $ref: '#/components/schemas/Hora' }, { type: 'null' }] }
+              nota: { type: [string, 'null'] }
+              actor: { type: string }
+              registradoEn: { type: string, format: date-time }
+
+    PaginaEntrevistas:
+      allOf:
+        - $ref: '#/components/schemas/PaginaBase'
+        - properties:
+            contenido: { type: array, items: { $ref: '#/components/schemas/Entrevista' } }
+
+    ProfesorDelHijo:
+      type: object
+      properties:
+        profesorId: { type: string, format: uuid }
+        nombreCompleto: { type: string }
+        materias: { type: array, items: { type: string } }
+
+    # ── vista general ──
+
+    VistaGeneralResumen:
+      type: object
+      properties:
+        fecha: { type: string, format: date }
+        asistenciaPorParalelo:
+          type: array
+          items:
+            type: object
+            properties:
+              paraleloId: { type: string, format: uuid }
+              paralelo: { type: string }
+              faltasHoy: { type: integer }
+              atrasosHoy: { type: integer }
+              faltantesHoy: { type: integer }
+              faltasPeriodo: { type: integer }
+        tareasNoHechasPeriodo: { type: integer }
+        llamadasAtencionPeriodo: { type: integer }
+        felicitacionesPeriodo: { type: integer }
+        comunicados:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              titulo: { type: string }
+              porcentajeLectura: { type: number }
+        entrevistasProgramadas: { type: integer }
+
+    VistaGeneralParalelo:
+      type: object
+      properties:
+        paraleloId: { type: string, format: uuid }
+        paralelo: { type: string }
+        alumnos:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/AlumnoResumen'
+              - type: object
+                properties:
+                  totales: { type: object, additionalProperties: { type: integer } }

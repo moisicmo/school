@@ -1,0 +1,24 @@
+{
+  "workbench.colorCustomizations": {
+    "editorBracketHighlight.foreground1": "#5bb3b3",
+    "editorBracketHighlight.foreground2": "#fac863",
+    "editorBracketHighlight.foreground3": "#f99157",
+    "editorBracketHighlight.foreground4": "#ec5f67",
+    "editorBracketHighlight.foreground5": "#bb80b3",
+    "editorBracketHighlight.foreground6": "#98C379",
+    "editorCursor.foreground": "#ffff00",
+    "terminalCursor.foreground": "#ffff00",
+    "editor.selectionBackground": "#555534",
+    "statusBar.noFolderBackground": "#A02C18",
+    "statusBar.noFolderForeground": "#FEF9F9",
+    "activityBar.background": "#A02C18",
+    "titleBar.activeBackground": "#DE3F24",
+    "titleBar.activeForeground": "#FEF9F9",
+    "titleBar.inactiveBackground": "#A02C18",
+    "titleBar.inactiveForeground": "#FEF9F9",
+    "statusBar.background": "#A02C18",
+    "statusBar.foreground": "#FEF9F9",
+    "statusBar.debuggingBackground": "#A02C18",
+    "statusBar.debuggingForeground": "#FEF9F9"
+  }
+}
