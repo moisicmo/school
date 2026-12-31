@@ -1,55 +1,104 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
-import 'package:school_holandes/main.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:school_holandes/app/app.dart';
+import 'package:school_holandes/app/app_dependencies.dart';
+import 'package:school_holandes/app/routes/app_routes.dart';
+import 'package:school_holandes/core/constants/app_strings.dart';
+import 'package:school_holandes/core/constants/storage_keys.dart';
+import 'package:school_holandes/core/storage/flags_storage.dart';
+import 'package:school_holandes/core/storage/token_storage.dart';
+import 'package:school_holandes/features/auth/data/datasources/fake_auth_data.dart';
+import 'package:school_holandes/features/parent/data/datasources/fake_parent_data.dart';
 
-void main() {
-  setUp(() => GoogleFonts.config.allowRuntimeFetching = false);
+class InMemoryTokenStorage implements TokenStorage {
+  String? accessToken;
+  String? refreshToken;
 
-  Future<void> login(WidgetTester t, String user) async {
-    await t.pumpWidget(const MyApp());
-    await t.enterText(find.byType(TextField).first, user);
-    await t.ensureVisible(find.text('Ingresar'));
-    await t.tap(find.text('Ingresar'));
-    await t.pumpAndSettle();
+  @override
+  Future<String?> readAccessToken() async => accessToken;
+
+  @override
+  Future<String?> readRefreshToken() async => refreshToken;
+
+  @override
+  Future<void> save({required String accessToken, String? refreshToken}) async {
+    this.accessToken = accessToken;
+    this.refreshToken = refreshToken;
   }
 
-  testWidgets('padre recorre sus pestañas', (t) async {
-    await login(t, 'rgutierrez');
-    expect(find.text('Hola, Roberto'), findsOneWidget);
-    for (final tab in ['Avisos', 'Comunicados', 'Entrevistas', 'Inicio']) {
-      await t.tap(find.text(tab).last);
-      await t.pumpAndSettle();
-    }
-    await t.tap(find.byTooltip('Mi perfil'));
-    await t.pumpAndSettle();
-    expect(find.text('Mis hijos'), findsOneWidget);
+  @override
+  Future<void> clear() async {
+    accessToken = null;
+    refreshToken = null;
+  }
+}
+
+class InMemoryFlagsStorage implements FlagsStorage {
+  final Map<String, bool> _values = {StorageKeys.notificationsPrompted: true};
+
+  @override
+  Future<bool> read(String key) async => _values[key] ?? false;
+
+  @override
+  Future<void> write(String key, {required bool value}) async {
+    _values[key] = value;
+  }
+}
+
+AppDependencies _dependencies(TokenStorage storage) {
+  return AppDependencies.create(
+    tokenStorage: storage,
+    flagsStorage: InMemoryFlagsStorage(),
+  );
+}
+
+Future<void> _login(
+  WidgetTester tester, {
+  required String username,
+  required String password,
+}) async {
+  await tester.enterText(find.byType(TextFormField).at(0), username);
+  await tester.enterText(find.byType(TextFormField).at(1), password);
+  await tester.tap(find.text(AppStrings.loginButton));
+  await tester.pump();
+  await tester.pump(FakeAuthData.latency);
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  testWidgets('login with valid credentials stores the tokens', (tester) async {
+    final storage = InMemoryTokenStorage();
+    final dependencies = _dependencies(storage);
+
+    await tester.pumpWidget(
+      SchoolApp(dependencies: dependencies, initialRoute: AppRoutes.login),
+    );
+    await _login(
+      tester,
+      username: FakeAuthData.username,
+      password: FakeAuthData.password,
+    );
+
+    final firstName = FakeParentData.guardianFullName.split(' ').first;
+    expect(storage.accessToken, FakeAuthData.accessToken);
+    expect(storage.refreshToken, FakeAuthData.refreshToken);
+    expect(find.text(AppStrings.greeting(firstName)), findsOneWidget);
   });
 
-  testWidgets('profesor pasa lista y guarda', (t) async {
-    await login(t, 'cmendoza');
-    await t.tap(find.text('Pendiente'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Guardar lista'));
-    await t.pumpAndSettle();
-    expect(find.text('Lista guardada'), findsOneWidget);
-  });
+  testWidgets('login with wrong credentials shows an error', (tester) async {
+    final storage = InMemoryTokenStorage();
+    final dependencies = _dependencies(storage);
 
-  testWidgets('regente carga listas y licencias', (t) async {
-    await login(t, 'regente');
-    expect(find.text('Listas de hoy'), findsOneWidget);
-    await t.tap(find.text('Licencias'));
-    await t.pumpAndSettle();
-    expect(find.text('Nueva licencia'), findsOneWidget);
-  });
+    await tester.pumpWidget(
+      SchoolApp(dependencies: dependencies, initialRoute: AppRoutes.login),
+    );
+    await _login(
+      tester,
+      username: FakeAuthData.username,
+      password: '${FakeAuthData.password}${FakeAuthData.password}',
+    );
 
-  testWidgets('recuperar contraseña', (t) async {
-    await t.pumpWidget(const MyApp());
-    await t.ensureVisible(find.text('¿Olvidaste tu contraseña?'));
-    await t.tap(find.text('¿Olvidaste tu contraseña?'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Enviar enlace'));
-    await t.pumpAndSettle();
-    expect(find.textContaining('Si el correo está registrado'), findsOneWidget);
+    expect(storage.accessToken, isNull);
+    expect(find.text(AppStrings.invalidCredentials), findsOneWidget);
   });
 }

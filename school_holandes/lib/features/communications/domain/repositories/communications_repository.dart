@@ -1,0 +1,8 @@
+import 'package:school_holandes/core/state/paged_result.dart';
+import 'package:school_holandes/features/communications/domain/entities/communication.dart';
+
+abstract class CommunicationsRepository {
+  Future<PagedResult<Communication>> getCommunications({required int page});
+
+  Future<void> confirmCommunication(String communicationId);
+}
