@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/components/containers/app_list_row.dart';
 import 'package:school_holandes/components/inputs/app_text_field.dart';
@@ -20,18 +22,29 @@ class _StudentPickerSheetState extends State<StudentPickerSheet> {
   List<StudentOption> _results = const [];
   bool _isLoading = false;
   int _requestId = 0;
+  String _lastQuery = '';
+  Timer? _debounce;
+  static const _debounceDelay = Duration(milliseconds: 350);
 
   @override
   void initState() {
     super.initState();
-    _queryController.addListener(_run);
+    _queryController.addListener(_onQueryChanged);
     _run();
   }
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _queryController.dispose();
     super.dispose();
+  }
+
+  void _onQueryChanged() {
+    if (_queryController.text == _lastQuery) return;
+    _lastQuery = _queryController.text;
+    _debounce?.cancel();
+    _debounce = Timer(_debounceDelay, _run);
   }
 
   Future<void> _run() async {

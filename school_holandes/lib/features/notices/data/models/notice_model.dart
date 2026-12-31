@@ -27,7 +27,7 @@ class NoticeModel extends Notice {
       title: json[_titleKey] as String,
       message: json[_messageKey] as String,
       isSummary: json[_isSummaryKey] as bool? ?? false,
-      createdAt: DateTime.parse(json[_createdAtKey] as String),
+      createdAt: DateTime.parse(json[_createdAtKey] as String).toLocal(),
       isRead: json[_isReadKey] as bool,
     );
   }

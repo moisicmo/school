@@ -5,8 +5,9 @@ import 'package:school_holandes/app/routes/app_routes.dart';
 import 'package:school_holandes/components/feedback/app_empty_state.dart';
 import 'package:school_holandes/components/navigation/app_bottom_nav.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
-import 'package:school_holandes/core/theme/app_colors.dart';
+import 'package:school_holandes/core/notifications/push_message.dart';
 import 'package:school_holandes/core/state/view_status.dart';
+import 'package:school_holandes/core/theme/app_colors.dart';
 import 'package:school_holandes/features/communications/domain/usecases/confirm_communication_use_case.dart';
 import 'package:school_holandes/features/communications/domain/usecases/get_communications_use_case.dart';
 import 'package:school_holandes/features/communications/presentation/controllers/communications_controller.dart';
@@ -17,15 +18,15 @@ import 'package:school_holandes/features/interviews/domain/usecases/request_resc
 import 'package:school_holandes/features/interviews/presentation/controllers/interviews_controller.dart';
 import 'package:school_holandes/features/interviews/presentation/screens/interviews_tab.dart';
 import 'package:school_holandes/features/notices/domain/entities/notice.dart';
-import 'package:school_holandes/features/notifications/domain/usecases/should_prompt_notifications_use_case.dart';
-import 'package:school_holandes/features/notifications/domain/usecases/keep_push_registration_updated_use_case.dart';
-import 'package:school_holandes/features/notifications/domain/usecases/watch_push_messages_use_case.dart';
-import 'package:school_holandes/core/notifications/push_message.dart';
 import 'package:school_holandes/features/notices/domain/usecases/get_notices_use_case.dart';
 import 'package:school_holandes/features/notices/domain/usecases/mark_notice_read_use_case.dart';
 import 'package:school_holandes/features/notices/presentation/controllers/notices_controller.dart';
 import 'package:school_holandes/features/notices/presentation/screens/notice_detail_args.dart';
 import 'package:school_holandes/features/notices/presentation/screens/notices_tab.dart';
+import 'package:school_holandes/features/notifications/domain/usecases/keep_push_registration_updated_use_case.dart';
+import 'package:school_holandes/features/notifications/domain/usecases/should_prompt_notifications_use_case.dart';
+import 'package:school_holandes/features/notifications/domain/usecases/watch_push_messages_use_case.dart';
+import 'package:school_holandes/features/parent/domain/entities/student.dart';
 import 'package:school_holandes/features/parent/domain/usecases/get_parent_overview_use_case.dart';
 import 'package:school_holandes/features/parent/domain/usecases/get_student_day_use_case.dart';
 import 'package:school_holandes/features/parent/presentation/controllers/parent_home_controller.dart';
@@ -79,6 +80,7 @@ class _ParentShellScreenState extends State<ParentShellScreen> {
   int _selectedIndex = _homeIndex;
   StreamSubscription<void>? _registrationSubscription;
   StreamSubscription<PushMessage>? _messagesSubscription;
+  late final AppLifecycleListener _lifecycleListener;
 
   @override
   void initState() {
@@ -100,6 +102,7 @@ class _ParentShellScreenState extends State<ParentShellScreen> {
       confirmInterview: widget.confirmInterviewUseCase,
       requestReschedule: widget.requestRescheduleUseCase,
     )..load();
+    _lifecycleListener = AppLifecycleListener(onResume: _refreshAll);
     _promptNotificationsIfNeeded();
     _registrationSubscription = widget.keepPushRegistrationUpdatedUseCase()
         .listen((_) {});
@@ -116,6 +119,7 @@ class _ParentShellScreenState extends State<ParentShellScreen> {
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     _registrationSubscription?.cancel();
     _messagesSubscription?.cancel();
     _controller.dispose();
@@ -125,8 +129,16 @@ class _ParentShellScreenState extends State<ParentShellScreen> {
     super.dispose();
   }
 
+  void _refreshAll() {
+    _controller.refresh();
+    _noticesController.refresh();
+    _communicationsController.refresh();
+    _interviewsController.refresh();
+  }
+
   void _showPushMessage(PushMessage message) {
     if (!mounted) return;
+    _refreshAll();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Column(
@@ -161,14 +173,13 @@ class _ParentShellScreenState extends State<ParentShellScreen> {
 
   void _openProfile() {
     final overview = _controller.overview;
-    if (overview == null) return;
 
     Navigator.of(context).pushNamed(
       AppRoutes.profile,
       arguments: ProfileArgs(
         overview: overview,
         avatarColors: [
-          for (final student in overview.students)
+          for (final student in overview?.students ?? const <Student>[])
             _noticesController.avatarColorsFor(student.code),
         ],
       ),
@@ -204,10 +215,16 @@ class _ParentShellScreenState extends State<ParentShellScreen> {
 
   Widget _page() {
     if (_selectedIndex == _homeIndex) {
-      return ParentHomeTab(
-        controller: _controller,
-        onOpenProfile: _openProfile,
-        onOpenNotices: () => _select(_noticesIndex),
+      return ListenableBuilder(
+        listenable: _noticesController,
+        builder: (context, _) => ParentHomeTab(
+          controller: _controller,
+          onOpenProfile: _openProfile,
+          onOpenNotices: () => _select(_noticesIndex),
+          unreadNotices: _noticesBadge(
+            _controller.overview?.unread.notices ?? 0,
+          ),
+        ),
       );
     }
     if (_selectedIndex == _noticesIndex) {

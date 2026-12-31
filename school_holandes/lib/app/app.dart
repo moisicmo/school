@@ -4,6 +4,7 @@ import 'package:school_holandes/app/routes/app_router.dart';
 import 'package:school_holandes/app/routes/app_routes.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/theme/app_theme.dart';
+import 'package:school_holandes/features/app_update/presentation/widgets/update_gate.dart';
 
 class SchoolApp extends StatefulWidget {
   const SchoolApp({
@@ -47,14 +48,23 @@ class _SchoolAppState extends State<SchoolApp> {
 
   @override
   Widget build(BuildContext context) {
+    final router = AppRouter(widget.dependencies);
+
     return MaterialApp(
       title: AppStrings.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
+      builder: (context, child) => UpdateGate(
+        checkRequiredUpdate: widget.dependencies.checkRequiredUpdateUseCase,
+        child: child!,
+      ),
       navigatorKey: _navigatorKey,
       scaffoldMessengerKey: _messengerKey,
       initialRoute: widget.initialRoute,
-      onGenerateRoute: AppRouter(widget.dependencies).onGenerateRoute,
+      onGenerateRoute: router.onGenerateRoute,
+      onGenerateInitialRoutes: (route) => [
+        router.onGenerateRoute(RouteSettings(name: route)),
+      ],
     );
   }
 }

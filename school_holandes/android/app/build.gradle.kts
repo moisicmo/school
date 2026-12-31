@@ -1,7 +1,41 @@
+import java.util.Base64
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+val keystoreProperties = Properties()
+val keystoreFile = rootProject.file("key.properties")
+if (keystoreFile.exists()) {
+    keystoreFile.inputStream().use { keystoreProperties.load(it) }
+}
+
+val dartDefines = (findProperty("dart-defines") as String?).orEmpty()
+    .split(",")
+    .filter { it.isNotEmpty() }
+    .map { String(Base64.getDecoder().decode(it)) }
+    .associate { it.substringBefore("=") to it.substringAfter("=") }
+
+val releaseProblems = buildList {
+    if (!keystoreFile.exists()) add("falta android/key.properties con la clave de firma")
+    if (!file("google-services.json").exists()) add("falta android/app/google-services.json")
+    if (dartDefines["USE_REAL_PUSH"] != "true") add("falta --dart-define=USE_REAL_PUSH=true")
+    if (dartDefines["USE_FAKE_BACKEND"] == "true") add("USE_FAKE_BACKEND no puede ser true")
+    listOf("API_BASE_URL", "WEB_BASE_URL").forEach { name ->
+        if (dartDefines[name]?.startsWith("https://") != true) add("$name debe empezar con https://")
+    }
+}
+
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    val problems = releaseProblems
+    doFirst {
+        if (problems.isNotEmpty()) {
+            throw GradleException("No se puede compilar la versión final:\n- " + problems.joinToString("\n- "))
+        }
+    }
 }
 
 android {
@@ -29,11 +63,20 @@ android {
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (keystoreFile.exists()) {
+            create("release") {
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 }

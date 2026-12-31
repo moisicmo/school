@@ -6,6 +6,7 @@ abstract class AuthRemoteDataSource {
     required String username,
     required String password,
     required DeviceInfo device,
+    String? closeSessionId,
   });
 
   Future<AuthSessionModel> activateAccount({

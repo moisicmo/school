@@ -6,7 +6,11 @@ import 'package:school_holandes/core/theme/app_shadows.dart';
 import 'package:school_holandes/core/theme/app_typography.dart';
 
 class AppNavItem {
-  const AppNavItem({required this.icon, required this.label, this.badgeCount = 0});
+  const AppNavItem({
+    required this.icon,
+    required this.label,
+    this.badgeCount = 0,
+  });
 
   final IconData icon;
   final String label;
@@ -29,7 +33,6 @@ class AppBottomNav extends StatelessWidget {
   Widget build(BuildContext context) {
     return SafeArea(
       child: Container(
-        height: AppSizes.navHeight,
         margin: const EdgeInsets.fromLTRB(
           AppSpacing.cozy,
           AppSpacing.tight,
@@ -77,42 +80,54 @@ class _NavButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Container(
-                width: AppSizes.navPillWidth,
-                height: AppSizes.navPillHeight,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: selected ? AppColors.secondary : null,
-                  borderRadius: BorderRadius.circular(AppRadius.navPill),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: AppSizes.navHeight),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Container(
+                  width: AppSizes.navPillWidth,
+                  height: AppSizes.navPillHeight,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected ? AppColors.secondary : null,
+                    borderRadius: BorderRadius.circular(AppRadius.navPill),
+                  ),
+                  child: Icon(
+                    item.icon,
+                    size: AppSizes.navIcon,
+                    color: selected
+                        ? AppColors.primary
+                        : AppColors.textSecondary,
+                  ),
                 ),
-                child: Icon(
-                  item.icon,
-                  size: AppSizes.navIcon,
-                  color: selected ? AppColors.primary : AppColors.textSecondary,
+                if (item.badgeCount > 0)
+                  Positioned(
+                    top: -AppSpacing.xxs,
+                    right: AppSpacing.snug,
+                    child: AppBadge(count: item.badgeCount),
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.hairline),
+            MediaQuery.withClampedTextScaling(
+              maxScaleFactor: AppSizes.navMaxTextScale,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  item.label,
+                  style: selected
+                      ? AppTypography.navLabelSelected
+                      : AppTypography.navLabel,
                 ),
               ),
-              if (item.badgeCount > 0)
-                Positioned(
-                  top: -AppSpacing.xxs,
-                  right: AppSpacing.snug,
-                  child: AppBadge(count: item.badgeCount),
-                ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.hairline),
-          Text(
-            item.label,
-            style: selected
-                ? AppTypography.navLabelSelected
-                : AppTypography.navLabel,
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }

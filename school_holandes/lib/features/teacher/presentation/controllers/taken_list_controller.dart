@@ -1,14 +1,14 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/network/api_error_codes.dart';
 import 'package:school_holandes/core/network/api_exception.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/features/teacher/domain/entities/correction_request.dart';
 import 'package:school_holandes/features/teacher/domain/entities/taken_list.dart';
 import 'package:school_holandes/features/teacher/domain/usecases/correct_record_use_case.dart';
 import 'package:school_holandes/features/teacher/domain/usecases/get_taken_list_use_case.dart';
 
-class TakenListController extends ChangeNotifier {
+class TakenListController extends SafeChangeNotifier {
   TakenListController({
     required this._getTakenList,
     required this._correctRecord,
@@ -45,16 +45,25 @@ class TakenListController extends ChangeNotifier {
 
     try {
       await _correctRecord(request);
-      _list = await _getTakenList(_listId);
-      notifyListeners();
-      return true;
     } on ApiException catch (error) {
       _errorMessage = _messageFor(error);
+      notifyListeners();
+      return false;
     } catch (_) {
       _errorMessage = AppStrings.correctionFailed;
+      notifyListeners();
+      return false;
     }
+
+    await _reloadQuietly();
     notifyListeners();
-    return false;
+    return true;
+  }
+
+  Future<void> _reloadQuietly() async {
+    try {
+      _list = await _getTakenList(_listId);
+    } catch (_) {}
   }
 
   String _messageFor(ApiException error) {

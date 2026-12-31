@@ -4,6 +4,7 @@ import 'package:school_holandes/components/containers/app_home_header.dart';
 import 'package:school_holandes/components/containers/app_stat_tile.dart';
 import 'package:school_holandes/components/feedback/app_empty_state.dart';
 import 'package:school_holandes/components/feedback/app_error_state.dart';
+import 'package:school_holandes/components/feedback/app_refreshable.dart';
 import 'package:school_holandes/components/feedback/app_status_chip.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/state/view_status.dart';
@@ -54,16 +55,23 @@ class RegentListsTab extends StatelessWidget {
 
   Widget _buildContent(BuildContext context) {
     if (controller.isEmpty) {
-      return const AppEmptyState(
-        icon: Icons.event_busy_outlined,
-        message: AppStrings.noParallels,
+      return AppRefreshableFill(
+        onRefresh: controller.refresh,
+        child: const AppEmptyState(
+          icon: Icons.event_busy_outlined,
+          message: AppStrings.noParallels,
+        ),
       );
     }
 
     final pending = controller.pending;
     final taken = controller.taken;
 
-    return ListView(
+    return AppRefreshable(
+      onRefresh: controller.refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+
       padding: const EdgeInsets.all(AppSpacing.md),
       children: [
         Padding(
@@ -97,6 +105,7 @@ class RegentListsTab extends StatelessWidget {
         if (pending.isNotEmpty) ..._group(AppStrings.pendingGroup, pending),
         if (taken.isNotEmpty) ..._group(AppStrings.takenGroup, taken),
       ],
+    ),
     );
   }
 

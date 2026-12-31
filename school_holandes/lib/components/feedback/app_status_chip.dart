@@ -23,7 +23,10 @@ class AppStatusChip extends StatelessWidget {
         horizontal: AppSpacing.snug,
         vertical: AppSpacing.xxs,
       ),
-      decoration: ShapeDecoration(color: background, shape: const StadiumBorder()),
+      decoration: ShapeDecoration(
+        color: background,
+        shape: const StadiumBorder(),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

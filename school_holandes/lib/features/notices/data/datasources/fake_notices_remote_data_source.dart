@@ -16,12 +16,18 @@ class FakeNoticesRemoteDataSource implements NoticesRemoteDataSource {
   Future<NoticesFeed> getNotices({required int page}) async {
     await Future<void>.delayed(FakeNoticesData.latency);
 
-    final students = FakeParentData.children
-        .map(StudentModel.fromJson)
-        .toList();
     final notices = <Notice>[
       for (final entry in FakeNoticesData.noticesByStudent(DateTime.now()).entries)
         for (final json in entry.value) _withReadState(json, entry.key),
+    ];
+    final students = [
+      for (final child in FakeParentData.children)
+        StudentModel.fromJson({
+          ...child,
+          'avisosNoLeidos': notices
+              .where((n) => n.studentCode == child['codigo'] && n.isNew)
+              .length,
+        }),
     ];
     final slice = FakePaging.slice(notices, page);
     return NoticesFeed(

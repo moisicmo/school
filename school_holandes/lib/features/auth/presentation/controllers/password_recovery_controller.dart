@@ -1,9 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/network/api_exception.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/features/auth/domain/usecases/request_password_recovery_use_case.dart';
 
-class PasswordRecoveryController extends ChangeNotifier {
+class PasswordRecoveryController extends SafeChangeNotifier {
   PasswordRecoveryController({required this._requestRecovery});
 
   final RequestPasswordRecoveryUseCase _requestRecovery;

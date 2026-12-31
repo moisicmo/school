@@ -71,7 +71,7 @@ class NotificationsRepositoryImpl implements NotificationsRepository {
     final device = _deviceInfoProvider.read();
     return _remoteDataSource.registerDevice(
       pushToken: token,
-      platform: device.platform,
+      platform: device.pushPlatform,
       description: device.description,
     );
   }

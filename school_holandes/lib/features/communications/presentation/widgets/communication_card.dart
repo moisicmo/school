@@ -10,7 +10,7 @@ import 'package:school_holandes/core/utils/date_formatter.dart';
 import 'package:school_holandes/features/communications/domain/entities/communication.dart';
 import 'package:school_holandes/features/communications/domain/entities/communication_recipient.dart';
 
-class CommunicationCard extends StatelessWidget {
+class CommunicationCard extends StatefulWidget {
   const CommunicationCard({
     super.key,
     required this.communication,
@@ -25,10 +25,24 @@ class CommunicationCard extends StatelessWidget {
   final VoidCallback onConfirm;
 
   @override
+  State<CommunicationCard> createState() => _CommunicationCardState();
+}
+
+class _CommunicationCardState extends State<CommunicationCard> {
+  static const _collapsedLines = 2;
+
+  bool _isExpanded = false;
+
+  Communication get communication => widget.communication;
+
+  void _toggle() => setState(() => _isExpanded = !_isExpanded);
+
+  @override
   Widget build(BuildContext context) {
     final pending = communication.isPending;
 
     return AppCard(
+      onTap: pending ? null : _toggle,
       borderColor: pending ? AppColors.highlightBorder : AppColors.cardBorder,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -101,8 +115,8 @@ class CommunicationCard extends StatelessWidget {
         const SizedBox(height: AppSpacing.cozy),
       AppPrimaryButton(
         label: AppStrings.confirmRead,
-        isLoading: isConfirming,
-        onPressed: onConfirm,
+        isLoading: widget.isConfirming,
+        onPressed: widget.onConfirm,
       ),
     ];
   }
@@ -126,7 +140,7 @@ class CommunicationCard extends StatelessWidget {
   }
 
   Widget _buildAvatar(CommunicationRecipient recipient) {
-    final colors = avatarColorsFor(recipient.code);
+    final colors = widget.avatarColorsFor(recipient.code);
     return AppAvatar(
       initials: recipient.initials,
       background: colors.background,
@@ -136,28 +150,34 @@ class CommunicationCard extends StatelessWidget {
   }
 
   Widget _buildConfirmedBody() {
-    if (!communication.isConfirmed) {
-      return Text(
-        communication.message,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-        style: AppTypography.noticeMessage,
-      );
-    }
+    final message = Text(
+      communication.message,
+      maxLines: _isExpanded ? null : _collapsedLines,
+      overflow: _isExpanded ? null : TextOverflow.ellipsis,
+      style: AppTypography.noticeMessage,
+    );
+    if (!communication.isConfirmed) return message;
 
-    return Row(
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Icon(
-          Icons.check,
-          size: AppSizes.confirmedIcon,
-          color: AppColors.onSuccessContainer,
-        ),
-        const SizedBox(width: AppSpacing.tight),
-        Text(
-          AppStrings.communicationRead,
-          style: AppTypography.rowCaption.copyWith(
-            color: AppColors.onSuccessContainer,
-          ),
+        message,
+        const SizedBox(height: AppSpacing.xs),
+        Row(
+          children: [
+            const Icon(
+              Icons.check,
+              size: AppSizes.confirmedIcon,
+              color: AppColors.onSuccessContainer,
+            ),
+            const SizedBox(width: AppSpacing.tight),
+            Text(
+              AppStrings.communicationRead,
+              style: AppTypography.rowCaption.copyWith(
+                color: AppColors.onSuccessContainer,
+              ),
+            ),
+          ],
         ),
       ],
     );

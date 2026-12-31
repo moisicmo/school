@@ -1,0 +1,37 @@
+{
+  "name": "school_holandes_api",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "build": "prisma generate && tsc -p .",
+    "setup": "node scripts/setup-env.mjs",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:studio": "prisma studio",
+    "start": "node --env-file=.env dist/src/main.js",
+    "dev": "yarn db:deploy && yarn build && yarn start",
+    "test": "node scripts/test.mjs"
+  },
+  "packageManager": "yarn@4.18.0",
+  "dependencies": {
+    "@nestjs/common": "^12.8.0",
+    "@nestjs/core": "^12.8.0",
+    "@nestjs/jwt": "^12.0.6",
+    "@nestjs/platform-express": "^12.8.0",
+    "@nestjs/throttler": "^6.8.0",
+    "@prisma/adapter-pg": "~7.10.1",
+    "@prisma/client": "~7.10.1",
+    "class-transformer": "^0.5.1",
+    "class-validator": "^0.15.1",
+    "firebase-admin": "^14.7.0",
+    "helmet": "^9.0.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "prisma": "~7.10.1",
+    "typescript": "~7.1.2"
+  }
+}

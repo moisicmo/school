@@ -6,7 +6,7 @@ class GetStudentDayUseCase {
 
   final ParentRepository _repository;
 
-  Future<StudentDay> call(int studentCode) {
+  Future<StudentDay?> call(int studentCode) {
     return _repository.getStudentDay(studentCode);
   }
 }

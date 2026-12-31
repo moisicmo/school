@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/features/teacher/domain/entities/class_slot.dart';
 import 'package:school_holandes/features/teacher/domain/entities/class_student.dart';
@@ -6,7 +6,7 @@ import 'package:school_holandes/features/teacher/domain/usecases/get_class_stude
 import 'package:school_holandes/features/teacher/domain/usecases/get_classes_use_case.dart';
 import 'package:school_holandes/features/teacher/domain/usecases/register_missing_task_use_case.dart';
 
-class MissingTasksController extends ChangeNotifier {
+class MissingTasksController extends SafeChangeNotifier {
   MissingTasksController({
     required this._getClasses,
     required this._getClassStudents,

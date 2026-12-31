@@ -1,7 +1,7 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/network/api_error_codes.dart';
 import 'package:school_holandes/core/network/api_exception.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/core/utils/uuid_generator.dart';
 import 'package:school_holandes/features/teacher/domain/entities/attendance_mark.dart';
@@ -11,7 +11,7 @@ import 'package:school_holandes/features/teacher/domain/entities/roster_student.
 import 'package:school_holandes/features/teacher/domain/usecases/get_roster_use_case.dart';
 import 'package:school_holandes/features/teacher/domain/usecases/submit_attendance_use_case.dart';
 
-class AttendanceController extends ChangeNotifier {
+class AttendanceController extends SafeChangeNotifier {
   AttendanceController({
     required this._getRoster,
     required this._submitAttendance,
@@ -36,6 +36,10 @@ class AttendanceController extends ChangeNotifier {
 
   AttendanceMark markOf(RosterStudent student) {
     return _marks[student.code] ?? student.mark;
+  }
+
+  bool get hasChanges {
+    return _students.any((student) => markOf(student) != student.mark);
   }
 
   int get absences => _count(AttendanceMark.absent);

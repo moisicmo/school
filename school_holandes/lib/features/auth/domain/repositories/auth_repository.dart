@@ -4,6 +4,7 @@ abstract class AuthRepository {
   Future<AuthSession> login({
     required String username,
     required String password,
+    String? closeSessionId,
   });
 
   Future<AuthSession> activateAccount({

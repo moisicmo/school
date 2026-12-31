@@ -1,12 +1,14 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/network/api_error_codes.dart';
 import 'package:school_holandes/core/network/api_exception.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/features/auth/domain/entities/auth_session.dart';
+import 'package:school_holandes/features/auth/domain/entities/device_limit_exception.dart';
+import 'package:school_holandes/features/auth/domain/entities/open_session.dart';
 import 'package:school_holandes/features/auth/domain/entities/user_role.dart';
 import 'package:school_holandes/features/auth/domain/usecases/login_use_case.dart';
 
-class LoginController extends ChangeNotifier {
+class LoginController extends SafeChangeNotifier {
   LoginController({required this._loginUseCase});
 
   final LoginUseCase _loginUseCase;
@@ -14,36 +16,44 @@ class LoginController extends ChangeNotifier {
   bool _isLoading = false;
   String? _errorMessage;
   AuthSession? _activationSession;
-  bool _isTeacher = false;
-  bool _isRegent = false;
+  List<UserRole> _roles = const [];
+  List<OpenSession> _openSessions = const [];
 
   AuthSession? get activationSession => _activationSession;
-  bool get isTeacher => _isTeacher;
-  bool get isRegent => _isRegent;
+  List<UserRole> get roles => _roles;
+  List<OpenSession> get openSessions => _openSessions;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
 
   Future<bool> submit({
     required String username,
     required String password,
+    String? closeSessionId,
   }) async {
     _isLoading = true;
     _errorMessage = null;
     _activationSession = null;
+    _openSessions = const [];
     notifyListeners();
 
     try {
       final session = await _loginUseCase(
         username: username.trim(),
         password: password,
+        closeSessionId: closeSessionId,
       );
       if (session.requiresActivation) {
         _activationSession = session;
         return false;
       }
-      _isTeacher = session.user?.roles.contains(UserRole.teacher) ?? false;
-      _isRegent = session.user?.roles.contains(UserRole.regent) ?? false;
+      _roles = session.user?.roles ?? const [];
       return true;
+    } on DeviceLimitException catch (error) {
+      _openSessions = error.sessions;
+      if (_openSessions.isEmpty) {
+        _errorMessage = AppStrings.deviceLimitReached;
+      }
+      return false;
     } on ApiException catch (error) {
       _errorMessage = _messageFor(error);
       return false;

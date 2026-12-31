@@ -10,8 +10,11 @@ class PlatformDeviceInfoProvider implements DeviceInfoProvider {
   DeviceInfo read() {
     return DeviceInfo(
       platform: DevicePlatforms.android,
+      pushPlatform: Platform.isIOS
+          ? DevicePlatforms.ios
+          : DevicePlatforms.android,
       description: Platform.operatingSystem,
-      osVersion: Platform.operatingSystem,
+      osVersion: Platform.operatingSystemVersion,
       appVersion: AppConfig.appVersion,
     );
   }

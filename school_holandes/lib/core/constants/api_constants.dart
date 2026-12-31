@@ -37,6 +37,8 @@ class ApiConstants {
   static const profileEndpoint = '/mi/perfil';
   static const childrenEndpoint = '/mi/hijos';
 
+  static String noticeEndpoint(String noticeId) => '/mi/avisos/$noticeId';
+
   static String markNoticeReadEndpoint(String noticeId) {
     return '/mi/avisos/$noticeId/leido';
   }

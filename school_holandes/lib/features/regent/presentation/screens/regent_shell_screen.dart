@@ -41,6 +41,7 @@ class _RegentShellScreenState extends State<RegentShellScreen> {
   late final ControlBoardController _boardController;
   late final LicensesController _licensesController;
   int _selectedIndex = 0;
+  late final AppLifecycleListener _lifecycleListener;
 
   @override
   void initState() {
@@ -54,10 +55,17 @@ class _RegentShellScreenState extends State<RegentShellScreen> {
       registerLicense: widget.registerLicenseUseCase,
       convertAbsences: widget.convertAbsencesUseCase,
     )..load();
+    _lifecycleListener = AppLifecycleListener(onResume: _refreshAll);
+  }
+
+  void _refreshAll() {
+    _boardController.refresh();
+    _licensesController.refresh();
   }
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     _boardController.dispose();
     _licensesController.dispose();
     super.dispose();

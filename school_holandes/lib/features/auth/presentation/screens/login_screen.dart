@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/app/routes/app_routes.dart';
+import 'package:school_holandes/app/routes/home_route.dart';
 import 'package:school_holandes/components/buttons/app_primary_button.dart';
 import 'package:school_holandes/components/buttons/app_text_button.dart';
 import 'package:school_holandes/components/containers/app_info_banner.dart';
@@ -12,8 +13,11 @@ import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/theme/app_dimensions.dart';
 import 'package:school_holandes/core/theme/app_typography.dart';
 import 'package:school_holandes/core/utils/validators.dart';
+import 'package:school_holandes/core/utils/web_pages.dart';
+import 'package:school_holandes/features/auth/domain/entities/open_session.dart';
 import 'package:school_holandes/features/auth/domain/usecases/login_use_case.dart';
 import 'package:school_holandes/features/auth/presentation/controllers/login_controller.dart';
+import 'package:school_holandes/features/auth/presentation/widgets/open_sessions_sheet.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.loginUseCase});
@@ -44,12 +48,13 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({String? closeSessionId}) async {
     if (!_formKey.currentState!.validate()) return;
 
     final success = await _controller.submit(
       username: _usernameController.text,
       password: _passwordController.text,
+      closeSessionId: closeSessionId,
     );
 
     if (!mounted) return;
@@ -60,16 +65,24 @@ class _LoginScreenState extends State<LoginScreen> {
       ).pushNamed(AppRoutes.activation, arguments: activationSession);
       return;
     }
+    if (_controller.openSessions.isNotEmpty) {
+      await _chooseSessionToClose();
+      return;
+    }
     if (!success) return;
-    Navigator.of(context).pushReplacementNamed(
-      _homeRoute(),
-    );
+    Navigator.of(
+      context,
+    ).pushReplacementNamed(HomeRoute.forRoles(_controller.roles));
   }
 
-  String _homeRoute() {
-    if (_controller.isTeacher) return AppRoutes.teacherHome;
-    if (_controller.isRegent) return AppRoutes.regentHome;
-    return AppRoutes.home;
+  Future<void> _chooseSessionToClose() async {
+    final session = await showModalBottomSheet<OpenSession>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => OpenSessionsSheet(sessions: _controller.openSessions),
+    );
+    if (session == null || !mounted) return;
+    await _submit(closeSessionId: session.id);
   }
 
   void _openRecovery() {
@@ -150,6 +163,10 @@ class _LoginScreenState extends State<LoginScreen> {
               AppTextButton(
                 label: AppStrings.forgotPassword,
                 onPressed: _controller.isLoading ? null : _openRecovery,
+              ),
+              const AppTextButton(
+                label: AppStrings.privacyPolicy,
+                onPressed: WebPages.openPrivacy,
               ),
               const Spacer(),
               const SizedBox(height: AppSpacing.lg),

@@ -7,8 +7,8 @@ class MissingTaskRequest {
     required this.studentCodes,
   });
 
-  final int parallelId;
-  final int subjectId;
+  final String parallelId;
+  final String subjectId;
   final DateTime date;
   final String description;
   final List<int> studentCodes;

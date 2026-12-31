@@ -19,22 +19,32 @@ class ClassCard extends StatelessWidget {
       onTap: onTap,
       child: Row(
         children: [
-          SizedBox(
-            width: AppSizes.timeColumn,
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: MediaQuery.textScalerOf(
+                context,
+              ).scale(AppSizes.classTimeColumn),
+            ),
             child: Text(slot.startTime, style: AppTypography.cardTitle),
           ),
           const SizedBox(width: AppSpacing.sm),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.xs,
               children: [
-                Text(slot.subject, style: AppTypography.listTitle),
-                Text(slot.parallel, style: AppTypography.caption),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(slot.subject, style: AppTypography.listTitle),
+                    Text(slot.parallel, style: AppTypography.caption),
+                  ],
+                ),
+                _buildStatus(),
               ],
             ),
           ),
-          const SizedBox(width: AppSpacing.xs),
-          _buildStatus(),
         ],
       ),
     );

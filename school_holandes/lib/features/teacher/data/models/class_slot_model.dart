@@ -16,7 +16,7 @@ class ClassSlotModel extends ClassSlot {
     final isTaken = json[_stateKey] == _takenState;
 
     return ClassSlotModel(
-      scheduleId: json[_scheduleIdKey] as int,
+      scheduleId: json[_scheduleIdKey] as String,
       startTime: block[_startKey] as String,
       endTime: block[_endKey] as String,
       parallel: json[_parallelKey] as String,

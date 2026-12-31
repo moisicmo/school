@@ -9,7 +9,12 @@ class LoginUseCase {
   Future<AuthSession> call({
     required String username,
     required String password,
+    String? closeSessionId,
   }) {
-    return _repository.login(username: username, password: password);
+    return _repository.login(
+      username: username,
+      password: password,
+      closeSessionId: closeSessionId,
+    );
   }
 }

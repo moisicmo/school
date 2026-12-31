@@ -17,7 +17,7 @@ class ParentRepositoryImpl implements ParentRepository {
   Future<ParentOverview> getOverview() => _overviewDataSource.getOverview();
 
   @override
-  Future<StudentDay> getStudentDay(int studentCode) {
+  Future<StudentDay?> getStudentDay(int studentCode) {
     return _studentDayDataSource.getStudentDay(studentCode);
   }
 }

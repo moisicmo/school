@@ -22,7 +22,9 @@ class NoticeCard extends StatelessWidget {
 
     return AppCard(
       onTap: onTap,
-      borderColor: notice.isNew ? AppColors.highlightBorder : AppColors.cardBorder,
+      borderColor: notice.isNew
+          ? AppColors.highlightBorder
+          : AppColors.cardBorder,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -39,7 +41,10 @@ class NoticeCard extends StatelessWidget {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(notice.title, style: AppTypography.noticeTitle),
+                      child: Text(
+                        notice.title,
+                        style: AppTypography.noticeTitle,
+                      ),
                     ),
                     const SizedBox(width: AppSpacing.snug),
                     Text(
@@ -53,9 +58,14 @@ class NoticeCard extends StatelessWidget {
                     top: AppSpacing.hairline,
                     bottom: AppSpacing.xs,
                   ),
-                  child: Text(notice.message, style: AppTypography.noticeMessage),
+                  child: Text(
+                    notice.message,
+                    style: AppTypography.noticeMessage,
+                  ),
                 ),
-                Row(
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     AppStatusChip(
                       label: notice.tagLabel,
@@ -63,13 +73,11 @@ class NoticeCard extends StatelessWidget {
                       background: appearance.background,
                       foreground: appearance.foreground,
                     ),
-                    if (notice.isNew) ...[
-                      const SizedBox(width: AppSpacing.xs),
+                    if (notice.isNew)
                       const Text(
                         AppStrings.newNotice,
                         style: AppTypography.newLabel,
                       ),
-                    ],
                   ],
                 ),
               ],

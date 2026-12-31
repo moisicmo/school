@@ -77,17 +77,30 @@ class _ClassSessionTile extends StatelessWidget {
       ),
       child: Row(
         children: [
-          SizedBox(
-            width: AppSizes.timeColumn,
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              minWidth: MediaQuery.textScalerOf(
+                context,
+              ).scale(AppSizes.timeColumn),
+            ),
             child: Text(session.time, style: AppTypography.rowCaption),
           ),
           const SizedBox(width: AppSpacing.snug),
-          Expanded(child: Text(session.subject, style: AppTypography.rowTitle)),
-          AppStatusChip(
-            label: status.label,
-            icon: status.icon,
-            background: status.background,
-            foreground: status.foreground,
+          Expanded(
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.xs,
+              children: [
+                Text(session.subject, style: AppTypography.rowTitle),
+                AppStatusChip(
+                  label: status.label,
+                  icon: status.icon,
+                  background: status.background,
+                  foreground: status.foreground,
+                ),
+              ],
+            ),
           ),
         ],
       ),

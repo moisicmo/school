@@ -1,8 +1,4 @@
-import 'package:school_holandes/features/notices/domain/entities/notice_delivery.dart';
-import 'package:school_holandes/features/notices/domain/entities/notice_detail.dart';
-import 'package:school_holandes/features/notices/domain/entities/notice_incident.dart';
 import 'package:school_holandes/features/parent/data/datasources/fake_parent_data.dart';
-import 'package:school_holandes/features/parent/domain/entities/attendance_status.dart';
 
 class FakeNoticesData {
   const FakeNoticesData._();
@@ -57,40 +53,40 @@ class FakeNoticesData {
     };
   }
 
-  static NoticeDetail? detail(String noticeId, DateTime now) {
-    if (noticeId != dailySummaryId) return null;
+  static Map<String, dynamic>? detail(String noticeId, DateTime now) {
+    final notices = noticesByStudent(now).values.expand((items) => items);
+    final matches = notices.where((notice) => notice['id'] == noticeId);
+    if (matches.isEmpty) return null;
+    if (noticeId != dailySummaryId) return matches.first;
 
-    return NoticeDetail(
-      date: now,
-      incidents: [
-        NoticeIncident(
-          status: AttendanceStatus.absent,
-          subject: 'Matemática',
-          blockStart: '09:45',
-          blockEnd: '10:30',
-          registeredBy: 'Carla Mendoza',
-          registeredAt: _at(now, 0, 9, 52),
-        ),
-        NoticeIncident(
-          status: AttendanceStatus.absent,
-          subject: 'Matemática',
-          blockStart: '10:30',
-          blockEnd: '11:15',
-          registeredBy: 'Carla Mendoza',
-          registeredAt: _at(now, 0, 10, 36),
-        ),
+    final sentAt = _at(now, 0, 10, 36).toIso8601String();
+
+    return {
+      ...matches.first,
+      'incidencias': [
+        _incident('09:45', '10:30', _at(now, 0, 9, 52)),
+        _incident('10:30', '11:15', _at(now, 0, 10, 36)),
       ],
-      deliveries: [
-        NoticeDelivery(
-          channel: DeliveryChannel.push,
-          sentAt: _at(now, 0, 10, 36),
-        ),
-        NoticeDelivery(
-          channel: DeliveryChannel.email,
-          sentAt: _at(now, 0, 10, 36),
-        ),
+      'entregas': [
+        {'canal': 'PUSH', 'enviadoEn': sentAt},
+        {'canal': 'CORREO', 'enviadoEn': sentAt},
       ],
-    );
+    };
+  }
+
+  static Map<String, dynamic> _incident(
+    String start,
+    String end,
+    DateTime registeredAt,
+  ) {
+    return {
+      'marca': 'F',
+      'materia': 'Matemática',
+      'horaInicio': start,
+      'horaFin': end,
+      'registradaPor': 'Carla Mendoza',
+      'registradaEn': registeredAt.toIso8601String(),
+    };
   }
 
   static Map<String, dynamic> _notice({

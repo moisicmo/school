@@ -27,9 +27,15 @@ class AppStatTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('$value', style: AppTypography.statValue.copyWith(color: foreground)),
+          Text(
+            '$value',
+            style: AppTypography.statValue.copyWith(color: foreground),
+          ),
           const SizedBox(height: AppSpacing.tight),
-          Text(label, style: AppTypography.statLabel.copyWith(color: foreground)),
+          Text(
+            label,
+            style: AppTypography.statLabel.copyWith(color: foreground),
+          ),
         ],
       ),
     );

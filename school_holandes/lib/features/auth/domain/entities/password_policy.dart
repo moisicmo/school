@@ -1,7 +1,7 @@
 class PasswordPolicy {
   const PasswordPolicy._();
 
-  static const minLength = 6;
+  static const minLength = 8;
 
   static final _digit = RegExp(r'\d');
 

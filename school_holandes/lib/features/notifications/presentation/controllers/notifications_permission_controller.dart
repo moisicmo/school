@@ -1,8 +1,8 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/features/notifications/domain/usecases/enable_notifications_use_case.dart';
 import 'package:school_holandes/features/notifications/domain/usecases/skip_notifications_use_case.dart';
 
-class NotificationsPermissionController extends ChangeNotifier {
+class NotificationsPermissionController extends SafeChangeNotifier {
   NotificationsPermissionController({
     required this._enableNotifications,
     required this._skipNotifications,

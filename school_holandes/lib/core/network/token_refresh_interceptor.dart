@@ -31,7 +31,7 @@ class TokenRefreshInterceptor extends QueuedInterceptor {
 
     final refreshToken = await _tokenStorage.readRefreshToken();
     if (refreshToken == null) {
-      await _expire();
+      await _expire(err);
       handler.next(err);
       return;
     }
@@ -46,7 +46,7 @@ class TokenRefreshInterceptor extends QueuedInterceptor {
     if (!alreadyRenewed) {
       final outcome = await _renew(refreshToken);
       if (outcome == _RenewOutcome.rejected) {
-        await _expire();
+        await _expire(err);
         handler.next(err);
         return;
       }
@@ -70,7 +70,11 @@ class TokenRefreshInterceptor extends QueuedInterceptor {
     final isAuthPath = err.requestOptions.path.startsWith(
       ApiConstants.authPathPrefix,
     );
-    return isUnauthorized && !isAuthPath;
+    return isUnauthorized && (!isAuthPath || _isLogout(err));
+  }
+
+  bool _isLogout(DioException err) {
+    return err.requestOptions.path == ApiConstants.logoutEndpoint;
   }
 
   Future<_RenewOutcome> _renew(String refreshToken) async {
@@ -112,7 +116,8 @@ class TokenRefreshInterceptor extends QueuedInterceptor {
     }
   }
 
-  Future<void> _expire() async {
+  Future<void> _expire(DioException err) async {
+    if (_isLogout(err)) return;
     await _tokenStorage.clear();
     await _onSessionExpired();
   }

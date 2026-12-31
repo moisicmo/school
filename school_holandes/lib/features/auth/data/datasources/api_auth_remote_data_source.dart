@@ -16,11 +16,13 @@ class ApiAuthRemoteDataSource implements AuthRemoteDataSource {
     required String username,
     required String password,
     required DeviceInfo device,
+    String? closeSessionId,
   }) async {
     final request = LoginRequestModel(
       username: username,
       password: password,
       device: device,
+      closeSessionId: closeSessionId,
     );
     final json = await _client.post(
       ApiConstants.loginEndpoint,

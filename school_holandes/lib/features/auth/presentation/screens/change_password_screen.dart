@@ -7,6 +7,7 @@ import 'package:school_holandes/components/navigation/app_back_bar.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/theme/app_colors.dart';
 import 'package:school_holandes/core/theme/app_dimensions.dart';
+import 'package:school_holandes/core/utils/route_context.dart';
 import 'package:school_holandes/core/utils/validators.dart';
 import 'package:school_holandes/features/auth/domain/entities/password_policy.dart';
 import 'package:school_holandes/features/auth/domain/usecases/change_password_use_case.dart';
@@ -77,7 +78,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
     messenger.showSnackBar(
       const SnackBar(content: Text(AppStrings.passwordChanged)),
     );
-    navigator.pop();
+    if (context.isOnCurrentRoute) navigator.pop();
   }
 
   @override

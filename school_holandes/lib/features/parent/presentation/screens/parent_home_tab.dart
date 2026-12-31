@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/components/buttons/app_circle_icon_button.dart';
 import 'package:school_holandes/components/containers/app_home_header.dart';
+import 'package:school_holandes/components/containers/app_info_banner.dart';
 import 'package:school_holandes/components/feedback/app_error_state.dart';
+import 'package:school_holandes/components/feedback/app_refreshable.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/core/theme/app_dimensions.dart';
@@ -17,11 +19,13 @@ class ParentHomeTab extends StatelessWidget {
     required this.controller,
     required this.onOpenProfile,
     required this.onOpenNotices,
+    required this.unreadNotices,
   });
 
   final ParentHomeController controller;
   final VoidCallback onOpenProfile;
   final VoidCallback onOpenNotices;
+  final int unreadNotices;
 
   @override
   Widget build(BuildContext context) {
@@ -32,7 +36,16 @@ class ParentHomeTab extends StatelessWidget {
           case ViewStatus.loading:
             return const Center(child: CircularProgressIndicator());
           case ViewStatus.failure:
-            return AppErrorState(onRetry: controller.load);
+            return Column(
+              children: [
+                AppHomeHeader(
+                  caption: AppStrings.schoolShortName,
+                  title: AppStrings.appName,
+                  actions: [_buildProfileButton()],
+                ),
+                Expanded(child: AppErrorState(onRetry: controller.load)),
+              ],
+            );
           case ViewStatus.success:
             return _buildContent();
         }
@@ -44,7 +57,6 @@ class ParentHomeTab extends StatelessWidget {
     final overview = controller.overview!;
     final student = controller.selectedStudent;
     final day = controller.day;
-    final notifications = overview.unread.notices;
 
     return Column(
       children: [
@@ -52,21 +64,21 @@ class ParentHomeTab extends StatelessWidget {
           caption: AppStrings.schoolShortName,
           title: AppStrings.greeting(overview.guardianFirstName),
           actions: [
-            AppCircleIconButton(
-              icon: Icons.person_outline,
-              tooltip: AppStrings.myProfile,
-              onPressed: onOpenProfile,
-            ),
+            _buildProfileButton(),
             AppCircleIconButton(
               icon: Icons.notifications_none,
-              tooltip: AppStrings.newNotifications(notifications),
+              tooltip: AppStrings.newNotifications(unreadNotices),
               onPressed: onOpenNotices,
-              badgeCount: notifications,
+              badgeCount: unreadNotices,
             ),
           ],
         ),
         Expanded(
-          child: ListView(
+          child: AppRefreshable(
+            onRefresh: controller.refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+
             padding: const EdgeInsets.symmetric(
               horizontal: AppSpacing.md,
               vertical: AppSpacing.sm,
@@ -83,6 +95,11 @@ class ParentHomeTab extends StatelessWidget {
                   padding: EdgeInsets.all(AppSpacing.lg),
                   child: Center(child: CircularProgressIndicator()),
                 )
+              else if (student != null && day == null)
+                const AppInfoBanner(
+                  icon: Icons.info_outline,
+                  message: AppStrings.studentDayUnavailable,
+                )
               else if (student != null && day != null) ...[
                 TodayClassesCard(date: day.date, classes: day.classes),
                 const SizedBox(height: AppSpacing.snug),
@@ -95,8 +112,17 @@ class ParentHomeTab extends StatelessWidget {
               ],
             ],
           ),
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildProfileButton() {
+    return AppCircleIconButton(
+      icon: Icons.person_outline,
+      tooltip: AppStrings.myProfile,
+      onPressed: onOpenProfile,
     );
   }
 }

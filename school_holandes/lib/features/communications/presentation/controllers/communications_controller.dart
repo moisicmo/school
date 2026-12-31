@@ -1,11 +1,11 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/core/state/paged_list.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/features/communications/domain/entities/communication.dart';
 import 'package:school_holandes/features/communications/domain/usecases/confirm_communication_use_case.dart';
 import 'package:school_holandes/features/communications/domain/usecases/get_communications_use_case.dart';
 
-class CommunicationsController extends ChangeNotifier {
+class CommunicationsController extends SafeChangeNotifier {
   CommunicationsController({
     required GetCommunicationsUseCase getCommunications,
     required this._confirmCommunication,
@@ -50,6 +50,14 @@ class CommunicationsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> refresh() async {
+    if (_status == ViewStatus.failure) return load();
+    if (_status == ViewStatus.loading) return;
+
+    await _list.tryRefreshLoaded();
+    notifyListeners();
+  }
+
   Future<bool> loadMore() async {
     if (_isLoadingMore || !_list.hasMore) return true;
 
@@ -82,10 +90,10 @@ class CommunicationsController extends ChangeNotifier {
     var confirmed = true;
     try {
       await _confirmCommunication(communicationId);
-      await _list.refreshLoaded();
     } catch (_) {
       confirmed = false;
     }
+    if (confirmed) await _list.tryRefreshLoaded();
     _confirmingId = null;
     notifyListeners();
     return confirmed;

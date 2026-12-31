@@ -9,6 +9,7 @@ import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/theme/app_colors.dart';
 import 'package:school_holandes/core/theme/app_dimensions.dart';
 import 'package:school_holandes/core/theme/app_typography.dart';
+import 'package:school_holandes/core/utils/web_pages.dart';
 import 'package:school_holandes/features/auth/domain/usecases/logout_use_case.dart';
 import 'package:school_holandes/features/parent/domain/entities/parent_overview.dart';
 import 'package:school_holandes/features/parent/presentation/screens/profile_args.dart';
@@ -23,7 +24,7 @@ class ProfileScreen extends StatelessWidget {
   final LogoutUseCase logoutUseCase;
   final ProfileArgs args;
 
-  ParentOverview get _overview => args.overview;
+  ParentOverview? get _overview => args.overview;
 
   void _close(BuildContext context) => Navigator.of(context).pop();
 
@@ -43,7 +44,7 @@ class ProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = _overview.guardianFullName;
+    final overview = _overview;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -51,8 +52,8 @@ class ProfileScreen extends StatelessWidget {
         children: [
           AppProfileHeader(
             title: AppStrings.profileTitle,
-            initials: _overview.guardianInitials,
-            name: name,
+            initials: overview?.guardianInitials ?? '',
+            name: overview?.guardianFullName ?? AppStrings.guardianRole,
             role: AppStrings.guardianRole,
             onBack: () => _close(context),
           ),
@@ -60,8 +61,10 @@ class ProfileScreen extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.all(AppSpacing.md),
               children: [
-                _buildChildren(),
-                const SizedBox(height: AppSpacing.sm),
+                if (overview != null) ...[
+                  _buildChildren(overview),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
                 _buildContact(context),
               ],
             ),
@@ -88,8 +91,8 @@ class ProfileScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildChildren() {
-    final students = _overview.students;
+  Widget _buildChildren(ParentOverview overview) {
+    final students = overview.students;
 
     return AppCard(
       child: Column(
@@ -132,8 +135,8 @@ class ProfileScreen extends StatelessWidget {
   }
 
   Widget _buildContact(BuildContext context) {
-    final email = _overview.guardianEmail;
-    final phone = _overview.guardianPhone;
+    final email = _overview?.guardianEmail;
+    final phone = _overview?.guardianPhone;
 
     return AppCard(
       padding: const EdgeInsets.symmetric(
@@ -163,6 +166,16 @@ class ProfileScreen extends StatelessWidget {
             icon: Icons.lock_outline,
             title: AppStrings.changePassword,
             onTap: () => _openChangePassword(context),
+          ),
+          const AppListRow(
+            icon: Icons.privacy_tip_outlined,
+            title: AppStrings.privacyPolicy,
+            onTap: WebPages.openPrivacy,
+          ),
+          const AppListRow(
+            icon: Icons.person_remove_outlined,
+            title: AppStrings.deleteAccount,
+            onTap: WebPages.openDeleteAccount,
           ),
         ],
       ),

@@ -17,11 +17,7 @@ class AppFeatureIcon extends StatelessWidget {
         color: AppColors.secondary,
         borderRadius: BorderRadius.circular(AppRadius.featureIcon),
       ),
-      child: Icon(
-        icon,
-        size: AppSizes.featureIcon,
-        color: AppColors.primary,
-      ),
+      child: Icon(icon, size: AppSizes.featureIcon, color: AppColors.primary),
     );
   }
 }

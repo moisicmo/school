@@ -1,10 +1,11 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/network/api_error_codes.dart';
 import 'package:school_holandes/core/network/api_exception.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
+import 'package:school_holandes/features/auth/domain/entities/user_role.dart';
 import 'package:school_holandes/features/auth/domain/usecases/activate_account_use_case.dart';
 
-class ActivationController extends ChangeNotifier {
+class ActivationController extends SafeChangeNotifier {
   ActivationController({
     required this._activateAccount,
     required this._activationToken,
@@ -15,9 +16,11 @@ class ActivationController extends ChangeNotifier {
 
   bool _isLoading = false;
   String? _errorMessage;
+  List<UserRole> _roles = const [];
 
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
+  List<UserRole> get roles => _roles;
 
   Future<bool> submit({
     required String email,
@@ -29,12 +32,13 @@ class ActivationController extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await _activateAccount(
+      final session = await _activateAccount(
         activationToken: _activationToken,
         email: email.trim(),
         phone: phone.trim(),
         newPassword: newPassword,
       );
+      _roles = session.user?.roles ?? const [];
       return true;
     } on ApiException catch (error) {
       _errorMessage = _messageFor(error);

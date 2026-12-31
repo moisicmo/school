@@ -19,11 +19,11 @@ class TeacherProfileScreen extends StatelessWidget {
   });
 
   final LogoutUseCase logoutUseCase;
-  final TeacherProfile profile;
+  final TeacherProfile? profile;
 
   Map<String, List<String>> get _parallelsBySubject {
     final result = <String, List<String>>{};
-    for (final assignment in profile.assignments) {
+    for (final assignment in profile?.assignments ?? const []) {
       result.putIfAbsent(assignment.subject, () => []).add(assignment.parallel);
     }
     return result;
@@ -37,7 +37,7 @@ class TeacherProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final email = profile.email;
+    final email = profile?.email;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -45,8 +45,8 @@ class TeacherProfileScreen extends StatelessWidget {
         children: [
           AppProfileHeader(
             title: AppStrings.profileTitle,
-            initials: profile.initials,
-            name: profile.fullName,
+            initials: profile?.initials ?? '',
+            name: profile?.fullName ?? AppStrings.teacherRole,
             role: AppStrings.teacherRole,
             onBack: () => Navigator.of(context).pop(),
           ),
@@ -54,8 +54,10 @@ class TeacherProfileScreen extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.all(AppSpacing.md),
               children: [
-                _buildSubjects(),
-                const SizedBox(height: AppSpacing.sm),
+                if (profile != null) ...[
+                  _buildSubjects(),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
                 AppCard(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.cozy,

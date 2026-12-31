@@ -8,6 +8,28 @@ class FakeAuthData {
   static const latency = Duration(milliseconds: 600);
   static const accessTokenLifetime = Duration(minutes: 15);
 
+  static const limitedUsername = 'jperez';
+  static const openSessionId = 'fake-open-session-1';
+
+  static Map<String, dynamic> deviceLimitProblem(DateTime now) {
+    return {
+      'codigo': 'LIMITE_DISPOSITIVOS',
+      'maximo': 2,
+      'sesionesAbiertas': [
+        {
+          'id': openSessionId,
+          'descripcion': 'Samsung Galaxy A15',
+          'ultimoUsoEn': now.subtract(const Duration(days: 1)).toIso8601String(),
+        },
+        {
+          'id': 'fake-open-session-2',
+          'descripcion': 'Xiaomi Redmi 13',
+          'ultimoUsoEn': now.subtract(const Duration(days: 4)).toIso8601String(),
+        },
+      ],
+    };
+  }
+
   static const teacherUsername = 'cmendoza';
   static const regentUsername = 'rchoque';
   static const pendingUsername = 'mlopez';

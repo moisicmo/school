@@ -25,7 +25,9 @@ class AppLoadMore extends StatelessWidget {
           child: SizedBox(
             width: AppSizes.loader,
             height: AppSizes.loader,
-            child: CircularProgressIndicator(strokeWidth: AppSizes.loaderStroke),
+            child: CircularProgressIndicator(
+              strokeWidth: AppSizes.loaderStroke,
+            ),
           ),
         ),
       );

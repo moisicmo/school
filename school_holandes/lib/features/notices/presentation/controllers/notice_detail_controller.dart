@@ -1,9 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/features/notices/domain/entities/notice_detail.dart';
 import 'package:school_holandes/features/notices/domain/usecases/get_notice_detail_use_case.dart';
 
-class NoticeDetailController extends ChangeNotifier {
+class NoticeDetailController extends SafeChangeNotifier {
   NoticeDetailController({
     required this._getNoticeDetail,
     required this._noticeId,

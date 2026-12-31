@@ -10,7 +10,7 @@ class AttendanceSubmission {
   });
 
   final String id;
-  final int scheduleId;
+  final String scheduleId;
   final DateTime date;
   final DateTime takenAt;
   final Map<int, AttendanceMark> marks;

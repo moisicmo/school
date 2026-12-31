@@ -28,7 +28,7 @@ class AppBackBar extends StatelessWidget {
           ),
         ),
         const SizedBox(width: AppSpacing.xxs),
-        Text(title, style: AppTypography.cardTitle),
+        Expanded(child: Text(title, style: AppTypography.cardTitle)),
       ],
     );
   }

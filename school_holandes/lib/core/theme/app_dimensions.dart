@@ -54,6 +54,7 @@ class AppSizes {
   static const double circleButtonIcon = 21;
   static const double badge = 18;
   static const double navHeight = 68;
+  static const double navMaxTextScale = 1.3;
   static const double navPillWidth = 56;
   static const double navPillHeight = 30;
   static const double navIcon = 21;
@@ -63,6 +64,7 @@ class AppSizes {
   static const double studentChipBorderSelected = 2;
   static const double divider = 1;
   static const double timeColumn = 44;
+  static const double classTimeColumn = 52;
   static const double emptyStateIcon = 48;
   static const double recipientAvatar = 22;
   static const double dateBoxWidth = 76;

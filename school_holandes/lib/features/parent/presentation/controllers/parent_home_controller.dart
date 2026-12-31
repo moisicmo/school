@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/features/parent/domain/entities/parent_overview.dart';
 import 'package:school_holandes/features/parent/domain/entities/student.dart';
@@ -6,7 +6,7 @@ import 'package:school_holandes/features/parent/domain/entities/student_day.dart
 import 'package:school_holandes/features/parent/domain/usecases/get_parent_overview_use_case.dart';
 import 'package:school_holandes/features/parent/domain/usecases/get_student_day_use_case.dart';
 
-class ParentHomeController extends ChangeNotifier {
+class ParentHomeController extends SafeChangeNotifier {
   ParentHomeController({
     required this._getParentOverview,
     required this._getStudentDay,
@@ -44,6 +44,26 @@ class ParentHomeController extends ChangeNotifier {
       _status = ViewStatus.failure;
     }
     notifyListeners();
+  }
+
+  Future<void> refresh() async {
+    if (_status == ViewStatus.failure) return load();
+    if (_status == ViewStatus.loading || _isDayLoading) return;
+
+    final selectedCode = _selectedStudent?.code;
+    try {
+      final overview = await _getParentOverview();
+      final matches = overview.students.where((s) => s.code == selectedCode);
+      final student = matches.isNotEmpty
+          ? matches.first
+          : overview.students.firstOrNull;
+      final day = student == null ? null : await _getStudentDay(student.code);
+      if (_selectedStudent?.code != selectedCode) return;
+      _overview = overview;
+      _selectedStudent = student;
+      _day = day;
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<void> selectStudent(Student student) async {

@@ -1,11 +1,19 @@
 import 'package:school_holandes/core/config/app_config.dart';
+import 'package:school_holandes/core/constants/storage_keys.dart';
 import 'package:school_holandes/core/device/device_info.dart';
 import 'package:school_holandes/core/device/platform_device_info_provider.dart';
 import 'package:school_holandes/core/network/api_client.dart';
 import 'package:school_holandes/core/network/session_expired_notifier.dart';
-import 'package:school_holandes/core/constants/storage_keys.dart';
+import 'package:school_holandes/core/notifications/fake_push_messaging_service.dart';
+import 'package:school_holandes/core/notifications/push_messaging_service.dart';
+import 'package:school_holandes/core/storage/flags_storage.dart';
+import 'package:school_holandes/core/storage/secure_flags_storage.dart';
 import 'package:school_holandes/core/storage/secure_token_storage.dart';
 import 'package:school_holandes/core/storage/token_storage.dart';
+import 'package:school_holandes/features/app_update/data/datasources/app_version_remote_data_source.dart';
+import 'package:school_holandes/features/app_update/data/datasources/web_app_version_remote_data_source.dart';
+import 'package:school_holandes/features/app_update/data/repositories/app_update_repository_impl.dart';
+import 'package:school_holandes/features/app_update/domain/usecases/check_required_update_use_case.dart';
 import 'package:school_holandes/features/auth/data/datasources/api_auth_remote_data_source.dart';
 import 'package:school_holandes/features/auth/data/datasources/auth_remote_data_source.dart';
 import 'package:school_holandes/features/auth/data/datasources/fake_auth_remote_data_source.dart';
@@ -14,8 +22,52 @@ import 'package:school_holandes/features/auth/domain/usecases/activate_account_u
 import 'package:school_holandes/features/auth/domain/usecases/change_password_use_case.dart';
 import 'package:school_holandes/features/auth/domain/usecases/confirm_password_recovery_use_case.dart';
 import 'package:school_holandes/features/auth/domain/usecases/has_session_use_case.dart';
-import 'package:school_holandes/features/auth/domain/usecases/is_teacher_session_use_case.dart';
 import 'package:school_holandes/features/auth/domain/usecases/is_regent_session_use_case.dart';
+import 'package:school_holandes/features/auth/domain/usecases/is_teacher_session_use_case.dart';
+import 'package:school_holandes/features/auth/domain/usecases/login_use_case.dart';
+import 'package:school_holandes/features/auth/domain/usecases/logout_use_case.dart';
+import 'package:school_holandes/features/auth/domain/usecases/request_password_recovery_use_case.dart';
+import 'package:school_holandes/features/communications/data/datasources/api_communications_remote_data_source.dart';
+import 'package:school_holandes/features/communications/data/datasources/communications_remote_data_source.dart';
+import 'package:school_holandes/features/communications/data/datasources/fake_communications_remote_data_source.dart';
+import 'package:school_holandes/features/communications/data/repositories/communications_repository_impl.dart';
+import 'package:school_holandes/features/communications/domain/usecases/confirm_communication_use_case.dart';
+import 'package:school_holandes/features/communications/domain/usecases/get_communications_use_case.dart';
+import 'package:school_holandes/features/interviews/data/datasources/api_interviews_remote_data_source.dart';
+import 'package:school_holandes/features/interviews/data/datasources/fake_interviews_remote_data_source.dart';
+import 'package:school_holandes/features/interviews/data/datasources/interviews_remote_data_source.dart';
+import 'package:school_holandes/features/interviews/data/repositories/interviews_repository_impl.dart';
+import 'package:school_holandes/features/interviews/domain/usecases/confirm_interview_use_case.dart';
+import 'package:school_holandes/features/interviews/domain/usecases/get_interviews_use_case.dart';
+import 'package:school_holandes/features/interviews/domain/usecases/request_reschedule_use_case.dart';
+import 'package:school_holandes/features/notices/data/datasources/api_notice_detail_remote_data_source.dart';
+import 'package:school_holandes/features/notices/data/datasources/api_notices_remote_data_source.dart';
+import 'package:school_holandes/features/notices/data/datasources/fake_notice_detail_remote_data_source.dart';
+import 'package:school_holandes/features/notices/data/datasources/fake_notices_remote_data_source.dart';
+import 'package:school_holandes/features/notices/data/datasources/notice_detail_remote_data_source.dart';
+import 'package:school_holandes/features/notices/data/datasources/notices_remote_data_source.dart';
+import 'package:school_holandes/features/notices/data/repositories/notices_repository_impl.dart';
+import 'package:school_holandes/features/notices/domain/usecases/get_notice_detail_use_case.dart';
+import 'package:school_holandes/features/notices/domain/usecases/get_notices_use_case.dart';
+import 'package:school_holandes/features/notices/domain/usecases/mark_notice_read_use_case.dart';
+import 'package:school_holandes/features/notifications/data/datasources/api_notifications_remote_data_source.dart';
+import 'package:school_holandes/features/notifications/data/datasources/fake_notifications_remote_data_source.dart';
+import 'package:school_holandes/features/notifications/data/datasources/notifications_remote_data_source.dart';
+import 'package:school_holandes/features/notifications/data/repositories/notifications_repository_impl.dart';
+import 'package:school_holandes/features/notifications/domain/usecases/enable_notifications_use_case.dart';
+import 'package:school_holandes/features/notifications/domain/usecases/keep_push_registration_updated_use_case.dart';
+import 'package:school_holandes/features/notifications/domain/usecases/should_prompt_notifications_use_case.dart';
+import 'package:school_holandes/features/notifications/domain/usecases/skip_notifications_use_case.dart';
+import 'package:school_holandes/features/notifications/domain/usecases/watch_push_messages_use_case.dart';
+import 'package:school_holandes/features/parent/data/datasources/api_parent_overview_remote_data_source.dart';
+import 'package:school_holandes/features/parent/data/datasources/api_student_day_remote_data_source.dart';
+import 'package:school_holandes/features/parent/data/datasources/fake_parent_overview_remote_data_source.dart';
+import 'package:school_holandes/features/parent/data/datasources/fake_student_day_remote_data_source.dart';
+import 'package:school_holandes/features/parent/data/datasources/parent_overview_remote_data_source.dart';
+import 'package:school_holandes/features/parent/data/datasources/student_day_remote_data_source.dart';
+import 'package:school_holandes/features/parent/data/repositories/parent_repository_impl.dart';
+import 'package:school_holandes/features/parent/domain/usecases/get_parent_overview_use_case.dart';
+import 'package:school_holandes/features/parent/domain/usecases/get_student_day_use_case.dart';
 import 'package:school_holandes/features/regent/data/datasources/api_regent_remote_data_source.dart';
 import 'package:school_holandes/features/regent/data/datasources/fake_regent_remote_data_source.dart';
 import 'package:school_holandes/features/regent/data/datasources/regent_remote_data_source.dart';
@@ -37,55 +89,10 @@ import 'package:school_holandes/features/teacher/domain/usecases/get_taken_list_
 import 'package:school_holandes/features/teacher/domain/usecases/get_teacher_profile_use_case.dart';
 import 'package:school_holandes/features/teacher/domain/usecases/register_missing_task_use_case.dart';
 import 'package:school_holandes/features/teacher/domain/usecases/submit_attendance_use_case.dart';
-import 'package:school_holandes/features/auth/domain/usecases/login_use_case.dart';
-import 'package:school_holandes/features/auth/domain/usecases/request_password_recovery_use_case.dart';
-import 'package:school_holandes/features/auth/domain/usecases/logout_use_case.dart';
-import 'package:school_holandes/features/communications/data/datasources/api_communications_remote_data_source.dart';
-import 'package:school_holandes/features/communications/data/datasources/communications_remote_data_source.dart';
-import 'package:school_holandes/features/communications/data/datasources/fake_communications_remote_data_source.dart';
-import 'package:school_holandes/features/communications/data/repositories/communications_repository_impl.dart';
-import 'package:school_holandes/features/communications/domain/usecases/confirm_communication_use_case.dart';
-import 'package:school_holandes/features/communications/domain/usecases/get_communications_use_case.dart';
-import 'package:school_holandes/features/interviews/data/datasources/api_interviews_remote_data_source.dart';
-import 'package:school_holandes/features/interviews/data/datasources/fake_interviews_remote_data_source.dart';
-import 'package:school_holandes/features/interviews/data/datasources/interviews_remote_data_source.dart';
-import 'package:school_holandes/features/interviews/data/repositories/interviews_repository_impl.dart';
-import 'package:school_holandes/features/interviews/domain/usecases/confirm_interview_use_case.dart';
-import 'package:school_holandes/features/interviews/domain/usecases/get_interviews_use_case.dart';
-import 'package:school_holandes/features/interviews/domain/usecases/request_reschedule_use_case.dart';
-import 'package:school_holandes/core/notifications/fake_push_messaging_service.dart';
-import 'package:school_holandes/core/notifications/push_messaging_service.dart';
-import 'package:school_holandes/core/storage/flags_storage.dart';
-import 'package:school_holandes/core/storage/secure_flags_storage.dart';
-import 'package:school_holandes/features/notifications/data/datasources/api_notifications_remote_data_source.dart';
-import 'package:school_holandes/features/notifications/data/datasources/fake_notifications_remote_data_source.dart';
-import 'package:school_holandes/features/notifications/data/datasources/notifications_remote_data_source.dart';
-import 'package:school_holandes/features/notifications/data/repositories/notifications_repository_impl.dart';
-import 'package:school_holandes/features/notifications/domain/usecases/enable_notifications_use_case.dart';
-import 'package:school_holandes/features/notifications/domain/usecases/keep_push_registration_updated_use_case.dart';
-import 'package:school_holandes/features/notifications/domain/usecases/watch_push_messages_use_case.dart';
-import 'package:school_holandes/features/notifications/domain/usecases/should_prompt_notifications_use_case.dart';
-import 'package:school_holandes/features/notifications/domain/usecases/skip_notifications_use_case.dart';
-import 'package:school_holandes/features/notices/data/datasources/api_notices_remote_data_source.dart';
-import 'package:school_holandes/features/notices/data/datasources/fake_notice_detail_remote_data_source.dart';
-import 'package:school_holandes/features/notices/data/datasources/fake_notices_remote_data_source.dart';
-import 'package:school_holandes/features/notices/data/datasources/notice_detail_remote_data_source.dart';
-import 'package:school_holandes/features/notices/data/datasources/notices_remote_data_source.dart';
-import 'package:school_holandes/features/notices/data/repositories/notices_repository_impl.dart';
-import 'package:school_holandes/features/notices/domain/usecases/get_notice_detail_use_case.dart';
-import 'package:school_holandes/features/notices/domain/usecases/get_notices_use_case.dart';
-import 'package:school_holandes/features/notices/domain/usecases/mark_notice_read_use_case.dart';
-import 'package:school_holandes/features/parent/data/datasources/api_parent_overview_remote_data_source.dart';
-import 'package:school_holandes/features/parent/data/datasources/fake_parent_overview_remote_data_source.dart';
-import 'package:school_holandes/features/parent/data/datasources/fake_student_day_remote_data_source.dart';
-import 'package:school_holandes/features/parent/data/datasources/parent_overview_remote_data_source.dart';
-import 'package:school_holandes/features/parent/data/datasources/student_day_remote_data_source.dart';
-import 'package:school_holandes/features/parent/data/repositories/parent_repository_impl.dart';
-import 'package:school_holandes/features/parent/domain/usecases/get_parent_overview_use_case.dart';
-import 'package:school_holandes/features/parent/domain/usecases/get_student_day_use_case.dart';
 
 class AppDependencies {
   const AppDependencies({
+    required this.checkRequiredUpdateUseCase,
     required this.tokenStorage,
     required this.apiClient,
     required this.sessionExpired,
@@ -132,6 +139,7 @@ class AppDependencies {
     TokenStorage? tokenStorage,
     FlagsStorage? flagsStorage,
     PushMessagingService? pushService,
+    AppVersionRemoteDataSource? versionDataSource,
   }) {
     final storage = tokenStorage ?? SecureTokenStorage();
     final flags = flagsStorage ?? SecureFlagsStorage();
@@ -146,7 +154,7 @@ class AppDependencies {
     );
     const DeviceInfoProvider deviceInfoProvider = PlatformDeviceInfoProvider();
 
-    final AuthRemoteDataSource authDataSource = AppConfig.useFakeBackend
+    final AuthRemoteDataSource authDataSource = AppConfig.useFakeAuth
         ? const FakeAuthRemoteDataSource()
         : ApiAuthRemoteDataSource(apiClient);
     final authRepository = AuthRepositoryImpl(
@@ -160,8 +168,10 @@ class AppDependencies {
         AppConfig.useFakeBackend
         ? const FakeParentOverviewRemoteDataSource()
         : ApiParentOverviewRemoteDataSource(apiClient);
-    const StudentDayRemoteDataSource studentDayDataSource =
-        FakeStudentDayRemoteDataSource();
+    final StudentDayRemoteDataSource studentDayDataSource =
+        AppConfig.useFakeBackend
+        ? const FakeStudentDayRemoteDataSource()
+        : const ApiStudentDayRemoteDataSource();
     final parentRepository = ParentRepositoryImpl(
       overviewDataSource: overviewDataSource,
       studentDayDataSource: studentDayDataSource,
@@ -170,8 +180,10 @@ class AppDependencies {
     final NoticesRemoteDataSource noticesDataSource = AppConfig.useFakeBackend
         ? FakeNoticesRemoteDataSource()
         : ApiNoticesRemoteDataSource(apiClient);
-    const NoticeDetailRemoteDataSource noticeDetailDataSource =
-        FakeNoticeDetailRemoteDataSource();
+    final NoticeDetailRemoteDataSource noticeDetailDataSource =
+        AppConfig.useFakeBackend
+        ? const FakeNoticeDetailRemoteDataSource()
+        : ApiNoticeDetailRemoteDataSource(apiClient);
     final noticesRepository = NoticesRepositoryImpl(
       noticesDataSource: noticesDataSource,
       detailDataSource: noticeDetailDataSource,
@@ -192,7 +204,7 @@ class AppDependencies {
     final interviewsRepository = InterviewsRepositoryImpl(interviewsDataSource);
 
     final NotificationsRemoteDataSource notificationsDataSource =
-        AppConfig.useFakeBackend
+        AppConfig.useFakeAuth
         ? const FakeNotificationsRemoteDataSource()
         : ApiNotificationsRemoteDataSource(apiClient);
     final push = pushService ?? const FakePushMessagingService();
@@ -213,7 +225,15 @@ class AppDependencies {
         : ApiRegentRemoteDataSource(apiClient);
     final regentRepository = RegentRepositoryImpl(regentDataSource);
 
+    final appUpdateRepository = AppUpdateRepositoryImpl(
+      versionDataSource ?? const WebAppVersionRemoteDataSource(),
+    );
+
     return AppDependencies(
+      checkRequiredUpdateUseCase: CheckRequiredUpdateUseCase(
+        appUpdateRepository,
+        AppConfig.appVersion,
+      ),
       tokenStorage: storage,
       apiClient: apiClient,
       sessionExpired: sessionExpired,
@@ -275,6 +295,7 @@ class AppDependencies {
     );
   }
 
+  final CheckRequiredUpdateUseCase checkRequiredUpdateUseCase;
   final TokenStorage tokenStorage;
   final ApiClient apiClient;
   final SessionExpiredNotifier sessionExpired;

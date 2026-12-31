@@ -28,6 +28,12 @@ class PagedList<T> {
     _hasMore = result.hasMore;
   }
 
+  Future<void> tryRefreshLoaded() async {
+    try {
+      await refreshLoaded();
+    } catch (_) {}
+  }
+
   Future<void> refreshLoaded() async {
     final pagesToLoad = _lastPage < 0 ? 1 : _lastPage + 1;
     final merged = <T>[];

@@ -1,9 +1,9 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/features/regent/domain/entities/control_parallel.dart';
 import 'package:school_holandes/features/regent/domain/usecases/get_control_board_use_case.dart';
 
-class ControlBoardController extends ChangeNotifier {
+class ControlBoardController extends SafeChangeNotifier {
   ControlBoardController({required this._getControlBoard});
 
   final GetControlBoardUseCase _getControlBoard;
@@ -23,6 +23,15 @@ class ControlBoardController extends ChangeNotifier {
   }
 
   bool get isEmpty => _parallels.isEmpty;
+
+  Future<void> refresh() async {
+    if (_status != ViewStatus.success) return load();
+
+    try {
+      _parallels = await _getControlBoard(today);
+      notifyListeners();
+    } catch (_) {}
+  }
 
   Future<void> load() async {
     _status = ViewStatus.loading;

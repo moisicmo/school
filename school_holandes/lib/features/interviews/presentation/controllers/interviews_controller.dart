@@ -1,5 +1,5 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/core/state/paged_list.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/features/interviews/domain/entities/interview.dart';
 import 'package:school_holandes/features/interviews/domain/entities/reschedule_request.dart';
@@ -7,7 +7,7 @@ import 'package:school_holandes/features/interviews/domain/usecases/confirm_inte
 import 'package:school_holandes/features/interviews/domain/usecases/get_interviews_use_case.dart';
 import 'package:school_holandes/features/interviews/domain/usecases/request_reschedule_use_case.dart';
 
-class InterviewsController extends ChangeNotifier {
+class InterviewsController extends SafeChangeNotifier {
   InterviewsController({
     required GetInterviewsUseCase getInterviews,
     required this._confirmInterview,
@@ -63,6 +63,14 @@ class InterviewsController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> refresh() async {
+    if (_status == ViewStatus.failure) return load();
+    if (_status == ViewStatus.loading) return;
+
+    await _list.tryRefreshLoaded();
+    notifyListeners();
+  }
+
   Future<bool> loadMore() async {
     if (_isLoadingMore || !_list.hasMore) return true;
 
@@ -97,10 +105,10 @@ class InterviewsController extends ChangeNotifier {
     var succeeded = true;
     try {
       await action();
-      await _list.refreshLoaded();
     } catch (_) {
       succeeded = false;
     }
+    if (succeeded) await _list.tryRefreshLoaded();
     _busyId = null;
     notifyListeners();
     return succeeded;

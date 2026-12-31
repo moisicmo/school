@@ -1,9 +1,13 @@
-import 'package:school_holandes/core/device/device_info.dart';
 import 'package:school_holandes/core/constants/storage_keys.dart';
+import 'package:school_holandes/core/device/device_info.dart';
+import 'package:school_holandes/core/network/api_error_codes.dart';
+import 'package:school_holandes/core/network/api_exception.dart';
 import 'package:school_holandes/core/storage/flags_storage.dart';
 import 'package:school_holandes/core/storage/token_storage.dart';
 import 'package:school_holandes/features/auth/data/datasources/auth_remote_data_source.dart';
+import 'package:school_holandes/features/auth/data/models/open_session_model.dart';
 import 'package:school_holandes/features/auth/domain/entities/auth_session.dart';
+import 'package:school_holandes/features/auth/domain/entities/device_limit_exception.dart';
 import 'package:school_holandes/features/auth/domain/entities/user_role.dart';
 import 'package:school_holandes/features/auth/domain/repositories/auth_repository.dart';
 
@@ -20,16 +24,26 @@ class AuthRepositoryImpl implements AuthRepository {
   final FlagsStorage _flagsStorage;
   final DeviceInfoProvider _deviceInfoProvider;
 
+  static const _openSessionsKey = 'sesionesAbiertas';
+
   @override
   Future<AuthSession> login({
     required String username,
     required String password,
+    String? closeSessionId,
   }) async {
-    final session = await _remoteDataSource.login(
-      username: username,
-      password: password,
-      device: _deviceInfoProvider.read(),
-    );
+    final AuthSession session;
+    try {
+      session = await _remoteDataSource.login(
+        username: username,
+        password: password,
+        device: _deviceInfoProvider.read(),
+        closeSessionId: closeSessionId,
+      );
+    } on ApiException catch (error) {
+      if (error.code != ApiErrorCodes.deviceLimit) rethrow;
+      throw _deviceLimit(error);
+    }
     if (!session.requiresActivation) {
       await _saveSession(session);
     }
@@ -103,6 +117,14 @@ class AuthRepositoryImpl implements AuthRepository {
   @override
   Future<bool> isRegentSession() {
     return _flagsStorage.read(StorageKeys.regentSession);
+  }
+
+  DeviceLimitException _deviceLimit(ApiException error) {
+    final sessions = error.details?[_openSessionsKey] as List<dynamic>?;
+    return DeviceLimitException([
+      for (final item in (sessions ?? const []).cast<Map<String, dynamic>>())
+        OpenSessionModel.fromJson(item),
+    ]);
   }
 
   Future<void> _saveSession(AuthSession session) async {

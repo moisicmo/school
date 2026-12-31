@@ -94,7 +94,7 @@ class AppRouter {
         return _page(
           TeacherProfileScreen(
             logoutUseCase: _dependencies.logoutUseCase,
-            profile: settings.arguments! as TeacherProfile,
+            profile: settings.arguments as TeacherProfile?,
           ),
           settings,
         );

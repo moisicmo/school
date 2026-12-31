@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/components/buttons/app_primary_button.dart';
+import 'package:school_holandes/components/containers/app_card.dart';
 import 'package:school_holandes/components/feedback/app_avatar.dart';
 import 'package:school_holandes/components/feedback/app_error_state.dart';
 import 'package:school_holandes/components/navigation/app_back_bar.dart';
@@ -131,8 +132,10 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
                     style: AppTypography.heading,
                   ),
                   Text(
-                    '${DateFormatter.longDate(detail.date)} · '
-                    '${AppStrings.incidents(detail.incidents.length)}',
+                    detail.incidents.isEmpty
+                        ? DateFormatter.longDate(detail.date)
+                        : '${DateFormatter.longDate(detail.date)} · '
+                              '${AppStrings.incidents(detail.incidents.length)}',
                     style: AppTypography.caption,
                   ),
                 ],
@@ -141,12 +144,43 @@ class _NoticeDetailScreenState extends State<NoticeDetailScreen> {
           ],
         ),
         const SizedBox(height: AppSpacing.snug),
+        if (detail.incidents.isEmpty) ...[
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(detail.title, style: AppTypography.noticeTitle),
+                const SizedBox(height: AppSpacing.tight),
+                Text(detail.message, style: AppTypography.noticeMessage),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.snug),
+        ],
+        if (detail.corrections.isNotEmpty) ...[
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  AppStrings.correctionsTitle,
+                  style: AppTypography.noticeTitle,
+                ),
+                for (final correction in detail.corrections)
+                  Text(correction, style: AppTypography.noticeMessage),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.snug),
+        ],
         for (final incident in detail.incidents) ...[
           IncidentCard(incident: incident),
           const SizedBox(height: AppSpacing.snug),
         ],
-        DeliveriesCard(deliveries: detail.deliveries),
-        const SizedBox(height: AppSpacing.snug),
+        if (detail.deliveries.isNotEmpty) ...[
+          DeliveriesCard(deliveries: detail.deliveries),
+          const SizedBox(height: AppSpacing.snug),
+        ],
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
           child: Text(

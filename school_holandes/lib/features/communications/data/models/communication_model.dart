@@ -20,7 +20,7 @@ class CommunicationModel extends Communication {
       title: json[_titleKey] as String,
       message: json[_messageKey] as String,
       sender: json[_senderKey] as String,
-      sentAt: DateTime.parse(json[_sentAtKey] as String),
+      sentAt: DateTime.parse(json[_sentAtKey] as String).toLocal(),
       requiresConfirmation: json[_requiresConfirmationKey] as bool? ?? false,
       isConfirmed: json[_confirmedKey] as bool? ?? false,
       recipients: students

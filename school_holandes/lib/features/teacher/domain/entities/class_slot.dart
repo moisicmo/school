@@ -9,7 +9,7 @@ class ClassSlot {
     this.listId,
   });
 
-  final int scheduleId;
+  final String scheduleId;
   final String startTime;
   final String endTime;
   final String parallel;

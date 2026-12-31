@@ -27,7 +27,7 @@ class FakeTeacherRemoteDataSource implements TeacherRemoteDataSource {
     }
   }
 
-  final Map<int, Map<String, dynamic>> _lists = {};
+  final Map<String, Map<String, dynamic>> _lists = {};
 
   @override
   Future<List<ClassSlot>> getClasses(DateTime date) async {

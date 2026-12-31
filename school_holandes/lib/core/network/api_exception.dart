@@ -13,7 +13,12 @@ enum ApiErrorType {
 }
 
 class ApiException implements Exception {
-  const ApiException({required this.type, this.statusCode, this.code});
+  const ApiException({
+    required this.type,
+    this.statusCode,
+    this.code,
+    this.details,
+  });
 
   factory ApiException.fromDio(DioException error) {
     if (_isConnectionFailure(error.type)) {
@@ -25,6 +30,7 @@ class ApiException implements Exception {
         type: _typeFor(response?.statusCode),
         statusCode: response?.statusCode,
         code: _readCode(response?.data),
+        details: _readDetails(response?.data),
       );
     }
     return const ApiException(type: ApiErrorType.unknown);
@@ -33,6 +39,7 @@ class ApiException implements Exception {
   final ApiErrorType type;
   final int? statusCode;
   final String? code;
+  final Map<String, dynamic>? details;
 
   static bool _isConnectionFailure(DioExceptionType type) {
     return type == DioExceptionType.connectionTimeout ||
@@ -56,6 +63,10 @@ class ApiException implements Exception {
       default:
         return ApiErrorType.server;
     }
+  }
+
+  static Map<String, dynamic>? _readDetails(Object? data) {
+    return data is Map<String, dynamic> ? data : null;
   }
 
   static String? _readCode(Object? data) {

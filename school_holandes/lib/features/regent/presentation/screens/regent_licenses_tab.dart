@@ -3,6 +3,7 @@ import 'package:school_holandes/components/buttons/app_filter_chip.dart';
 import 'package:school_holandes/components/buttons/app_primary_button.dart';
 import 'package:school_holandes/components/containers/app_card.dart';
 import 'package:school_holandes/components/feedback/app_load_more.dart';
+import 'package:school_holandes/components/feedback/app_refreshable.dart';
 import 'package:school_holandes/components/feedback/app_status_chip.dart';
 import 'package:school_holandes/components/inputs/app_text_field.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
@@ -11,10 +12,10 @@ import 'package:school_holandes/core/theme/app_dimensions.dart';
 import 'package:school_holandes/core/theme/app_typography.dart';
 import 'package:school_holandes/core/utils/date_formatter.dart';
 import 'package:school_holandes/core/utils/validators.dart';
-import 'package:school_holandes/features/teacher/domain/entities/license_medium.dart';
 import 'package:school_holandes/features/regent/domain/entities/student_option.dart';
 import 'package:school_holandes/features/regent/presentation/controllers/licenses_controller.dart';
 import 'package:school_holandes/features/regent/presentation/widgets/student_picker_sheet.dart';
+import 'package:school_holandes/features/teacher/domain/entities/license_medium.dart';
 
 class RegentLicensesTab extends StatefulWidget {
   const RegentLicensesTab({super.key, required this.controller});
@@ -140,7 +141,11 @@ class _RegentLicensesTabState extends State<RegentLicensesTab> {
       child: ListenableBuilder(
         listenable: _controller,
         builder: (context, _) {
-          return ListView(
+          return AppRefreshable(
+      onRefresh: _controller.refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+
             padding: const EdgeInsets.all(AppSpacing.md),
             children: [
               const Text(AppStrings.regentRole, style: AppTypography.caption),
@@ -153,7 +158,8 @@ class _RegentLicensesTabState extends State<RegentLicensesTab> {
               const SizedBox(height: AppSpacing.xs),
               ..._buildActive(),
             ],
-          );
+          ),
+    );
         },
       ),
     );

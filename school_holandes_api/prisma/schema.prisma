@@ -1,0 +1,105 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  PADRE
+  PROFESOR
+  REGENTE
+  ADMINISTRATIVO
+  DIRECCION
+}
+
+enum AccountState {
+  PENDIENTE_ACTIVACION
+  ACTIVO
+}
+
+enum Relationship {
+  MADRE
+  PADRE
+  TUTOR
+  ABUELO
+  OTRO
+}
+
+enum SessionPlatform {
+  ANDROID
+  WEB
+}
+
+enum DevicePlatform {
+  ANDROID
+  IOS
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  username     String       @unique @db.VarChar(50)
+  email        String?      @unique @db.VarChar(150)
+  fullName     String       @map("full_name") @db.VarChar(201)
+  firstNames   String?      @map("first_names") @db.VarChar(100)
+  lastNames    String?      @map("last_names") @db.VarChar(100)
+  phone        String?      @db.VarChar(20)
+  roles        Role[]
+  passwordHash String       @map("password_hash")
+  state        AccountState @default(PENDIENTE_ACTIVACION)
+  active       Boolean      @default(true)
+  lastLogin    DateTime?    @map("last_login") @db.Timestamptz(3)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  children GuardianChild[]
+  sessions Session[]
+  devices  Device[]
+
+  @@map("users")
+}
+
+model GuardianChild {
+  userId       String       @map("user_id") @db.Uuid
+  studentCode  Int          @map("student_code")
+  relationship Relationship
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, studentCode])
+  @@map("guardian_children")
+}
+
+model Session {
+  id          String          @id @default(uuid()) @db.Uuid
+  userId      String          @map("user_id") @db.Uuid
+  platform    SessionPlatform
+  description String          @db.VarChar(100)
+  refreshHash String          @unique @map("refresh_hash") @db.Char(64)
+  openedAt    DateTime        @default(now()) @map("opened_at") @db.Timestamptz(3)
+  usedAt      DateTime        @default(now()) @map("used_at") @db.Timestamptz(3)
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  devices     Device[]
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Device {
+  id           String         @id @default(uuid()) @db.Uuid
+  userId       String         @map("user_id") @db.Uuid
+  sessionId    String         @map("session_id") @db.Uuid
+  token        String         @unique @db.VarChar(500)
+  platform     DevicePlatform
+  description  String?        @db.VarChar(100)
+  registeredAt DateTime       @default(now()) @map("registered_at") @db.Timestamptz(3)
+  user         User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session      Session        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([sessionId])
+  @@map("devices")
+}

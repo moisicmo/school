@@ -40,6 +40,7 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
   late final MissingTasksController _tasksController;
   late final TeacherProfileController _profileController;
   int _selectedIndex = _classesIndex;
+  late final AppLifecycleListener _lifecycleListener;
 
   @override
   void initState() {
@@ -55,10 +56,14 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
     _profileController = TeacherProfileController(
       getProfile: widget.getTeacherProfileUseCase,
     )..load();
+    _lifecycleListener = AppLifecycleListener(
+      onResume: _classesController.refresh,
+    );
   }
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     _classesController.dispose();
     _tasksController.dispose();
     _profileController.dispose();
@@ -86,7 +91,7 @@ class _TeacherShellScreenState extends State<TeacherShellScreen> {
 
   void _openProfile() {
     final profile = _profileController.profile;
-    if (profile == null) return;
+    if (profile == null) _profileController.load();
     Navigator.of(context).pushNamed(
       AppRoutes.teacherProfile,
       arguments: profile,

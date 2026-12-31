@@ -3,6 +3,7 @@ import 'package:school_holandes/components/buttons/app_filter_chip.dart';
 import 'package:school_holandes/components/feedback/app_empty_state.dart';
 import 'package:school_holandes/components/feedback/app_error_state.dart';
 import 'package:school_holandes/components/feedback/app_load_more.dart';
+import 'package:school_holandes/components/feedback/app_refreshable.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/core/theme/app_dimensions.dart';
@@ -76,7 +77,11 @@ class NoticesTab extends StatelessWidget {
   Widget _buildList(BuildContext context) {
     final groups = controller.groups;
 
-    return ListView(
+    return AppRefreshable(
+      onRefresh: controller.refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
         AppSpacing.sm,
@@ -120,6 +125,7 @@ class NoticesTab extends StatelessWidget {
           onPressed: () => _loadMore(context),
         ),
       ],
+    ),
     );
   }
 

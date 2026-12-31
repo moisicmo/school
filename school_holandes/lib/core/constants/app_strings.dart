@@ -109,6 +109,12 @@ class AppStrings {
   static const phoneLabel = 'Celular';
   static const notificationsLabel = 'Notificaciones';
   static const changePassword = 'Cambiar contraseña';
+  static const updateRequiredTitle = 'Actualiza la aplicación';
+  static const updateRequiredMessage =
+      'Hay una versión nueva y necesitas instalarla para continuar.';
+  static const updateButton = 'Actualizar';
+  static const privacyPolicy = 'Política de privacidad';
+  static const deleteAccount = 'Eliminar mi cuenta';
 
   static const interviewsTitle = 'Entrevistas';
   static const interviewsSubtitle = 'Con los profesores de tus hijos';
@@ -388,4 +394,16 @@ class AppStrings {
   static const sessionExpired = 'Tu sesión venció. Ingresa de nuevo.';
 
   static const loadMore = 'Ver más';
+
+  static const deviceLimitTitle = 'Límite de dispositivos';
+  static const deviceLimitHint = 'Elige una sesión para cerrarla y continuar.';
+  static const studentDayUnavailable =
+      'El resumen de clases todavía no está disponible.';
+  static const correctionsTitle = 'Correcciones';
+  static const discardAttendanceTitle = '¿Salir sin guardar?';
+  static const discardAttendanceBody = 'Se perderán las marcas de esta lista.';
+  static const discard = 'Salir';
+  static const keepEditing = 'Seguir';
+
+  static String lastUsed(String when) => 'Último uso: $when';
 }

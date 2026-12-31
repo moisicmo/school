@@ -8,6 +8,7 @@ import 'package:school_holandes/core/theme/app_colors.dart';
 import 'package:school_holandes/core/theme/app_dimensions.dart';
 import 'package:school_holandes/core/theme/app_typography.dart';
 import 'package:school_holandes/core/utils/date_formatter.dart';
+import 'package:school_holandes/core/utils/route_context.dart';
 import 'package:school_holandes/features/teacher/domain/usecases/get_roster_use_case.dart';
 import 'package:school_holandes/features/teacher/domain/usecases/submit_attendance_use_case.dart';
 import 'package:school_holandes/features/teacher/presentation/controllers/attendance_controller.dart';
@@ -60,7 +61,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       messenger.showSnackBar(
         SnackBar(content: Text(AppStrings.attendanceSaved(absences, delays))),
       );
-      navigator.pop(true);
+      if (mounted && context.isOnCurrentRoute) navigator.pop(true);
       return;
     }
     final message = _controller.errorMessage;
@@ -69,8 +70,44 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
     }
   }
 
+  Future<void> _confirmDiscard() async {
+    final navigator = Navigator.of(context);
+    final discard = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text(AppStrings.discardAttendanceTitle),
+        content: const Text(AppStrings.discardAttendanceBody),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text(AppStrings.keepEditing),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text(AppStrings.discard),
+          ),
+        ],
+      ),
+    );
+    if (discard == true && mounted) navigator.pop();
+  }
+
   @override
   Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (context, child) => PopScope<Object?>(
+        canPop: !_controller.hasChanges,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _confirmDiscard();
+        },
+        child: child!,
+      ),
+      child: _buildScaffold(context),
+    );
+  }
+
+  Widget _buildScaffold(BuildContext context) {
     final slot = widget.args.slot;
 
     return Scaffold(
@@ -88,7 +125,7 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
               ),
               child: AppBackBar(
                 title: AppStrings.classTitle(slot.subject, slot.parallel),
-                onBack: () => Navigator.of(context).pop(),
+                onBack: () => Navigator.of(context).maybePop(),
               ),
             ),
             Padding(

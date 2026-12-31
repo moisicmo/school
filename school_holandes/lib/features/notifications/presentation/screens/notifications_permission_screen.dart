@@ -6,6 +6,7 @@ import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/theme/app_colors.dart';
 import 'package:school_holandes/core/theme/app_dimensions.dart';
 import 'package:school_holandes/core/theme/app_typography.dart';
+import 'package:school_holandes/core/utils/route_context.dart';
 import 'package:school_holandes/features/notifications/domain/usecases/enable_notifications_use_case.dart';
 import 'package:school_holandes/features/notifications/domain/usecases/skip_notifications_use_case.dart';
 import 'package:school_holandes/features/notifications/presentation/controllers/notifications_permission_controller.dart';
@@ -46,12 +47,12 @@ class _NotificationsPermissionScreenState
 
   Future<void> _enable() async {
     await _controller.enable();
-    if (mounted) Navigator.of(context).pop();
+    if (mounted && context.isOnCurrentRoute) Navigator.of(context).pop();
   }
 
   Future<void> _skip() async {
     await _controller.skip();
-    if (mounted) Navigator.of(context).pop();
+    if (mounted && context.isOnCurrentRoute) Navigator.of(context).pop();
   }
 
   @override
@@ -62,39 +63,48 @@ class _NotificationsPermissionScreenState
         child: ListenableBuilder(
           listenable: _controller,
           builder: (context, _) {
-            return Column(
-              children: [
-                Expanded(child: _buildMessage()),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.lg,
-                    AppSpacing.xs,
-                    AppSpacing.lg,
-                    AppSpacing.md,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      AppPrimaryButton(
-                        label: AppStrings.allowNotifications,
-                        isLoading: _controller.isLoading,
-                        onPressed: _enable,
-                      ),
-                      const SizedBox(height: AppSpacing.tight),
-                      AppTextButton(
-                        label: AppStrings.notNow,
-                        onPressed: _controller.isLoading ? null : _skip,
-                      ),
-                      const SizedBox(height: AppSpacing.tight),
-                      const Text(
-                        AppStrings.notificationsFallback,
-                        textAlign: TextAlign.center,
-                        style: AppTypography.footnote,
-                      ),
-                    ],
+            return LayoutBuilder(
+              builder: (context, constraints) => SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: IntrinsicHeight(
+                    child: Column(
+                      children: [
+                        Expanded(child: _buildMessage()),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            AppSpacing.lg,
+                            AppSpacing.xs,
+                            AppSpacing.lg,
+                            AppSpacing.md,
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              AppPrimaryButton(
+                                label: AppStrings.allowNotifications,
+                                isLoading: _controller.isLoading,
+                                onPressed: _enable,
+                              ),
+                              const SizedBox(height: AppSpacing.tight),
+                              AppTextButton(
+                                label: AppStrings.notNow,
+                                onPressed: _controller.isLoading ? null : _skip,
+                              ),
+                              const SizedBox(height: AppSpacing.tight),
+                              const Text(
+                                AppStrings.notificationsFallback,
+                                textAlign: TextAlign.center,
+                                style: AppTypography.footnote,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ],
+              ),
             );
           },
         ),

@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:school_holandes/app/routes/app_routes.dart';
+import 'package:school_holandes/app/routes/home_route.dart';
 import 'package:school_holandes/components/buttons/app_primary_button.dart';
 import 'package:school_holandes/components/feedback/app_error_message.dart';
 import 'package:school_holandes/components/feedback/app_requirement_row.dart';
@@ -86,7 +86,10 @@ class _ActivationScreenState extends State<ActivationScreen> {
     );
 
     if (!mounted || !success) return;
-    navigator.pushNamedAndRemoveUntil(AppRoutes.home, (_) => false);
+    navigator.pushNamedAndRemoveUntil(
+      HomeRoute.forRoles(_controller.roles),
+      (_) => false,
+    );
   }
 
   @override

@@ -21,7 +21,9 @@ class AppRequirementRow extends StatelessWidget {
           color: color,
         ),
         const SizedBox(width: AppSpacing.snug),
-        Text(label, style: AppTypography.body.copyWith(color: color)),
+        Expanded(
+          child: Text(label, style: AppTypography.body.copyWith(color: color)),
+        ),
       ],
     );
   }

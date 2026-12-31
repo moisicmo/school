@@ -1,6 +1,4 @@
-import 'package:school_holandes/features/parent/domain/entities/attendance_status.dart';
-import 'package:school_holandes/features/parent/domain/entities/class_session.dart';
-import 'package:school_holandes/features/parent/domain/entities/monthly_summary.dart';
+import 'package:school_holandes/core/utils/api_date.dart';
 
 class FakeParentData {
   const FakeParentData._();
@@ -39,50 +37,34 @@ class FakeParentData {
     },
   ];
 
-  static const classesByStudent = {
+  static Map<String, dynamic>? studentDay(int studentCode, DateTime date) {
+    final classes = _classesByStudent[studentCode];
+    final summary = _summaryByStudent[studentCode];
+    if (classes == null || summary == null) return null;
+
+    return {
+      'fecha': ApiDate.format(date),
+      'clases': classes,
+      'resumenMes': summary,
+    };
+  }
+
+  static const _classesByStudent = {
     sofiaCode: [
-      ClassSession(
-        time: '08:00',
-        subject: 'Lenguaje',
-        status: AttendanceStatus.present,
-      ),
-      ClassSession(
-        time: '08:45',
-        subject: 'Matemática',
-        status: AttendanceStatus.present,
-      ),
-      ClassSession(
-        time: '09:45',
-        subject: 'Sociales',
-        status: AttendanceStatus.late,
-      ),
+      {'hora': '08:00', 'materia': 'Lenguaje', 'marca': 'P'},
+      {'hora': '08:45', 'materia': 'Matemática', 'marca': 'P'},
+      {'hora': '09:45', 'materia': 'Sociales', 'marca': 'A'},
     ],
     diegoCode: [
-      ClassSession(
-        time: '08:00',
-        subject: 'Lenguaje',
-        status: AttendanceStatus.present,
-      ),
-      ClassSession(
-        time: '08:45',
-        subject: 'Ciencias',
-        status: AttendanceStatus.present,
-      ),
-      ClassSession(
-        time: '09:45',
-        subject: 'Matemática',
-        status: AttendanceStatus.absent,
-      ),
-      ClassSession(
-        time: '10:30',
-        subject: 'Matemática',
-        status: AttendanceStatus.absent,
-      ),
+      {'hora': '08:00', 'materia': 'Lenguaje', 'marca': 'P'},
+      {'hora': '08:45', 'materia': 'Ciencias', 'marca': 'P'},
+      {'hora': '09:45', 'materia': 'Matemática', 'marca': 'F'},
+      {'hora': '10:30', 'materia': 'Matemática', 'marca': 'F'},
     ],
   };
 
-  static const summaryByStudent = {
-    sofiaCode: MonthlySummary(absences: 0, delays: 2, pendingTasks: 1),
-    diegoCode: MonthlySummary(absences: 3, delays: 1, pendingTasks: 2),
+  static const _summaryByStudent = {
+    sofiaCode: {'faltas': 0, 'atrasos': 2, 'tareasPendientes': 1},
+    diegoCode: {'faltas': 3, 'atrasos': 1, 'tareasPendientes': 2},
   };
 }

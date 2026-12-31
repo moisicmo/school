@@ -6,8 +6,8 @@ class TeacherAssignment {
     required this.subject,
   });
 
-  final int parallelId;
+  final String parallelId;
   final String parallel;
-  final int subjectId;
+  final String subjectId;
   final String subject;
 }

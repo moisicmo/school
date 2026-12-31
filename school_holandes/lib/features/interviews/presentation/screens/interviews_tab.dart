@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/components/feedback/app_empty_state.dart';
 import 'package:school_holandes/components/feedback/app_error_state.dart';
 import 'package:school_holandes/components/feedback/app_load_more.dart';
+import 'package:school_holandes/components/feedback/app_refreshable.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/core/theme/app_dimensions.dart';
@@ -109,13 +110,20 @@ class InterviewsTab extends StatelessWidget {
     ].where((section) => section.$2.isNotEmpty).toList();
 
     if (sections.isEmpty) {
-      return const AppEmptyState(
-        icon: Icons.event_outlined,
-        message: AppStrings.noInterviews,
+      return AppRefreshableFill(
+        onRefresh: controller.refresh,
+        child: const AppEmptyState(
+          icon: Icons.event_outlined,
+          message: AppStrings.noInterviews,
+        ),
       );
     }
 
-    return ListView(
+    return AppRefreshable(
+      onRefresh: controller.refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
         AppSpacing.sm,
@@ -151,6 +159,7 @@ class InterviewsTab extends StatelessWidget {
           onPressed: () => _loadMore(context),
         ),
       ],
+    ),
     );
   }
 }

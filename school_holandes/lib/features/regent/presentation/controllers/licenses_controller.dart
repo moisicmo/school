@@ -1,10 +1,9 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/network/api_error_codes.dart';
 import 'package:school_holandes/core/network/api_exception.dart';
 import 'package:school_holandes/core/state/paged_list.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
-import 'package:school_holandes/features/teacher/domain/entities/license_medium.dart';
 import 'package:school_holandes/features/regent/domain/entities/license.dart';
 import 'package:school_holandes/features/regent/domain/entities/license_draft.dart';
 import 'package:school_holandes/features/regent/domain/entities/license_result.dart';
@@ -13,8 +12,9 @@ import 'package:school_holandes/features/regent/domain/usecases/convert_absences
 import 'package:school_holandes/features/regent/domain/usecases/get_active_licenses_use_case.dart';
 import 'package:school_holandes/features/regent/domain/usecases/register_license_use_case.dart';
 import 'package:school_holandes/features/regent/domain/usecases/search_students_use_case.dart';
+import 'package:school_holandes/features/teacher/domain/entities/license_medium.dart';
 
-class LicensesController extends ChangeNotifier {
+class LicensesController extends SafeChangeNotifier {
   LicensesController({
     required this._getActiveLicenses,
     required this._searchStudents,
@@ -67,6 +67,14 @@ class LicensesController extends ChangeNotifier {
     } catch (_) {
       _status = ViewStatus.failure;
     }
+    notifyListeners();
+  }
+
+  Future<void> refresh() async {
+    if (_status == ViewStatus.failure) return load();
+    if (_status == ViewStatus.loading) return;
+
+    await _list.tryRefreshLoaded();
     notifyListeners();
   }
 
@@ -137,7 +145,6 @@ class LicensesController extends ChangeNotifier {
       _student = null;
       _from = _today;
       _to = _today;
-      await _list.loadFirst();
     } on ApiException catch (error) {
       saved = false;
       _errorMessage = _messageFor(error);
@@ -145,6 +152,7 @@ class LicensesController extends ChangeNotifier {
       saved = false;
       _errorMessage = AppStrings.licenseFailed;
     }
+    if (saved) await _list.tryRefreshLoaded();
     _isSaving = false;
     notifyListeners();
     return saved;

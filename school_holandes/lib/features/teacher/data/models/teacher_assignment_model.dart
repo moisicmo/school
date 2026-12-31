@@ -10,9 +10,9 @@ class TeacherAssignmentModel extends TeacherAssignment {
 
   factory TeacherAssignmentModel.fromJson(Map<String, dynamic> json) {
     return TeacherAssignmentModel(
-      parallelId: json[_parallelIdKey] as int,
+      parallelId: json[_parallelIdKey] as String,
       parallel: json[_parallelKey] as String,
-      subjectId: json[_subjectIdKey] as int,
+      subjectId: json[_subjectIdKey] as String,
       subject: json[_subjectKey] as String,
     );
   }

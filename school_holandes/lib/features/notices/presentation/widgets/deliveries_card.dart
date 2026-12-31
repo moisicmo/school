@@ -18,7 +18,10 @@ class DeliveriesCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(AppStrings.howWeNotified, style: AppTypography.noticeTitle),
+          const Text(
+            AppStrings.howWeNotified,
+            style: AppTypography.noticeTitle,
+          ),
           const SizedBox(height: AppSpacing.tight),
           for (final delivery in deliveries)
             Padding(
@@ -32,7 +35,10 @@ class DeliveriesCard extends StatelessWidget {
                   ),
                   const SizedBox(width: AppSpacing.snug),
                   Expanded(
-                    child: Text(_label(delivery), style: AppTypography.delivery),
+                    child: Text(
+                      _label(delivery),
+                      style: AppTypography.delivery,
+                    ),
                   ),
                 ],
               ),

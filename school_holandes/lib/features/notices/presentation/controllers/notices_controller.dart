@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:school_holandes/core/state/safe_change_notifier.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/core/theme/app_colors.dart';
 import 'package:school_holandes/core/utils/date_formatter.dart';
@@ -15,7 +15,7 @@ class NoticeGroup {
   final List<Notice> notices;
 }
 
-class NoticesController extends ChangeNotifier {
+class NoticesController extends SafeChangeNotifier {
   NoticesController({
     required this._getNotices,
     required this._markNoticeRead,
@@ -28,6 +28,7 @@ class NoticesController extends ChangeNotifier {
   NoticesFeed? _feed;
   int _page = 0;
   bool _isLoadingMore = false;
+  final Set<String> _readSinceLoad = {};
   int? _selectedStudentCode;
 
   ViewStatus get status => _status;
@@ -36,8 +37,12 @@ class NoticesController extends ChangeNotifier {
   bool get isLoadingMore => _isLoadingMore;
 
   int get unreadCount {
-    final notices = _feed?.notices ?? const <Notice>[];
-    return notices.where((notice) => notice.isNew).length;
+    final total = students.fold<int>(
+      0,
+      (sum, student) => sum + student.unreadNotices,
+    );
+    final remaining = total - _readSinceLoad.length;
+    return remaining < 0 ? 0 : remaining;
   }
 
   int? get selectedStudentCode => _selectedStudentCode;
@@ -87,11 +92,27 @@ class NoticesController extends ChangeNotifier {
     try {
       _feed = await _getNotices(page: 0);
       _page = 0;
+      _readSinceLoad.clear();
       _status = ViewStatus.success;
     } catch (_) {
       _status = ViewStatus.failure;
     }
     notifyListeners();
+  }
+
+  Future<void> refresh() async {
+    if (_status == ViewStatus.failure) return load();
+    if (_status == ViewStatus.loading) return;
+
+    try {
+      var feed = await _getNotices(page: 0);
+      for (var page = 1; page <= _page && feed.hasMore; page++) {
+        feed = feed.appendPage(await _getNotices(page: page));
+      }
+      _feed = feed;
+      _readSinceLoad.clear();
+      notifyListeners();
+    } catch (_) {}
   }
 
   Future<bool> loadMore() async {
@@ -125,12 +146,14 @@ class NoticesController extends ChangeNotifier {
     if (feed == null || !notice.isNew) return;
 
     _feed = feed.withNotice(notice.markedRead());
+    _readSinceLoad.add(notice.id);
     notifyListeners();
 
     try {
       await _markNoticeRead(notice.id);
     } catch (_) {
       _feed = _feed?.withNotice(notice);
+      _readSinceLoad.remove(notice.id);
       notifyListeners();
     }
   }

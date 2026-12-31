@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:school_holandes/components/containers/app_home_header.dart';
 import 'package:school_holandes/components/buttons/app_circle_icon_button.dart';
+import 'package:school_holandes/components/containers/app_home_header.dart';
 import 'package:school_holandes/components/feedback/app_empty_state.dart';
 import 'package:school_holandes/components/feedback/app_error_state.dart';
+import 'package:school_holandes/components/feedback/app_refreshable.dart';
 import 'package:school_holandes/core/constants/app_strings.dart';
 import 'package:school_holandes/core/state/view_status.dart';
 import 'package:school_holandes/core/theme/app_dimensions.dart';
@@ -63,13 +64,20 @@ class TeacherClassesTab extends StatelessWidget {
   Widget _buildList() {
     final slots = controller.slots;
     if (slots.isEmpty) {
-      return const AppEmptyState(
-        icon: Icons.event_busy_outlined,
-        message: AppStrings.noClassesToday,
+      return AppRefreshableFill(
+        onRefresh: controller.refresh,
+        child: const AppEmptyState(
+          icon: Icons.event_busy_outlined,
+          message: AppStrings.noClassesToday,
+        ),
       );
     }
 
-    return ListView(
+    return AppRefreshable(
+      onRefresh: controller.refresh,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+
       padding: const EdgeInsets.all(AppSpacing.md),
       children: [
         Padding(
@@ -87,6 +95,7 @@ class TeacherClassesTab extends StatelessWidget {
         const SizedBox(height: AppSpacing.xs),
         const Text(AppStrings.classesHint, style: AppTypography.caption),
       ],
+    ),
     );
   }
 }

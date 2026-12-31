@@ -14,12 +14,26 @@ class FakeAuthRemoteDataSource implements AuthRemoteDataSource {
     required String username,
     required String password,
     required DeviceInfo device,
+    String? closeSessionId,
   }) async {
     await Future<void>.delayed(FakeAuthData.latency);
     if (username == FakeAuthData.pendingUsername &&
         password == FakeAuthData.pendingPassword) {
       return AuthSessionModel.fromJson(
         FakeAuthData.activationPendingResponse(DateTime.now()),
+      );
+    }
+    if (username == FakeAuthData.limitedUsername &&
+        password == FakeAuthData.password) {
+      if (closeSessionId == null) {
+        throw ApiException(
+          type: ApiErrorType.conflict,
+          code: ApiErrorCodes.deviceLimit,
+          details: FakeAuthData.deviceLimitProblem(DateTime.now()),
+        );
+      }
+      return AuthSessionModel.fromJson(
+        FakeAuthData.loginResponse(DateTime.now()),
       );
     }
     if (username == FakeAuthData.teacherUsername &&
